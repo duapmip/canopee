@@ -52,6 +52,7 @@ button, input { font: inherit; color: inherit; }
 }
 
 #carte { position: absolute; inset: 0; }
+.barre-mobile { display: none; }
 
 #recit,
 .cle,
@@ -768,25 +769,97 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.28); }
   .vues-carte { bottom: 132px; }
 }
 
-@media (max-width: 760px) {
-  #recit {
-    top: 8px;
-    left: 8px;
-    width: calc(100% - 16px);
-    max-height: 46vh;
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1000px) and (max-height: 540px) {
+  body {
+    --haut: max(8px, env(safe-area-inset-top));
+    --gauche: max(8px, env(safe-area-inset-left));
+    --droite: max(8px, env(safe-area-inset-right));
+    --bas: env(safe-area-inset-bottom);
+    --largeur-panneau: min(390px, calc(100% - var(--gauche) - var(--droite)));
+    --fond-panneau: rgba(255, 255, 255, 0.96);
   }
-  .cle {
-    top: auto;
-    right: 8px;
-    bottom: 288px;
-    width: min(210px, calc(100% - 16px));
-    max-height: min(24vh, clamp(68px, calc(54dvh - 302px), 222px));
+  .barre-mobile {
+    position: absolute;
+    z-index: 3;
+    top: var(--haut);
+    left: var(--gauche);
+    width: var(--largeur-panneau);
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 4px 3px 12px;
+    border: 1px solid var(--filet);
+    border-radius: 12px;
+    background: var(--fond-panneau);
+    box-shadow: var(--ombre-carte);
   }
-  .vues-carte { right: 8px; bottom: 128px; width: min(248px, calc(100% - 16px)); }
+  .barre-mobile img { width: 104px; min-width: 0; height: auto; }
+  .boutons-mobile { display: flex; gap: 2px; }
+  .boutons-mobile button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--trajet);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .boutons-mobile svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .boutons-mobile button[aria-expanded="true"] { background: #e9f1f7; }
+  .boutons-mobile [aria-expanded="false"] .croix,
+  .boutons-mobile [aria-expanded="true"] path:first-child { display: none; }
+  #recit, .cle {
+    display: none;
+    top: calc(var(--haut) + 58px);
+    left: var(--gauche);
+    right: auto;
+    width: var(--largeur-panneau);
+    max-height: min(62dvh, calc(100dvh - var(--haut) - var(--bas) - 166px));
+    overscroll-behavior: contain;
+    background: var(--fond-panneau);
+  }
+  body:has(#menu-mobile[aria-expanded="true"]) #recit,
+  body:has(#legende-mobile[aria-expanded="true"]) .cle { display: block; }
+  #recit .logo, .vues-carte { display: none; }
+  .champ input, .stations input { font-size: 16px; }
+  .segments button, .soleil-crans button, .symbole:has(input), .cle-info { min-height: 44px; }
+  .cle-info { width: 44px; }
+  .cle .symboles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .symbole { font-size: 14px; }
+  .symbole input { width: 16px; height: 16px; }
   .heure-dock {
-    left: 50%;
-    bottom: 8px;
-    width: calc(100% - 16px);
-    transform: translateX(-50%);
+    bottom: calc(var(--bas) + 40px);
+    width: min(440px, calc(100% - var(--gauche) - var(--droite)));
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+    grid-template-areas: "lecture temps precedent suivant" "lecture curseur precedent suivant";
+    align-items: center;
+    padding: 5px;
+    background: var(--fond-panneau);
   }
+  .heure-ligne { display: contents; }
+  .heure-centre { grid-area: temps; justify-content: flex-start; padding-left: 6px; }
+  .meteo { white-space: normal; line-height: 1.15; }
+  .heure-dock input[type="range"] { grid-area: curseur; height: 24px; }
+  .heure-dock .ticks { display: none; }
+  .heure-ligne button, .heure-dock .lecture { width: 44px; height: 44px; }
+  #precedent { grid-area: precedent; }
+  #suivant { grid-area: suivant; }
+  .heure-dock .lecture { grid-area: lecture; margin: 0; background: #edf2f5; }
+  .maplibregl-ctrl-bottom-right { bottom: var(--bas); right: env(safe-area-inset-right); }
 }
