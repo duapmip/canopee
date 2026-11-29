@@ -2,7 +2,7 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" href="./canopee-icon.png" />
     <title>Canopée</title>
     <meta name="description" content="Itinéraires à pied, à vélo et en Vélib à Paris, selon l’ensoleillement des rues." />
@@ -11,7 +11,21 @@
     <a class="skip" href="#carte">Aller à la carte</a>
     <div id="carte" role="region" aria-label="Carte de l’ombre à Paris"></div>
 
-    <aside id="recit">
+    <header class="barre-mobile">
+      <img src="./canopee-logo.webp" alt="Canopée" width="640" height="165" />
+      <div class="boutons-mobile" role="group" aria-label="Panneaux de la carte">
+        <button type="button" id="menu-mobile" aria-controls="recit" aria-expanded="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><path class="croix" d="m5 5 10 10M15 5 5 15"/></svg>
+          Menu
+        </button>
+        <button type="button" id="legende-mobile" aria-controls="cle" aria-expanded="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m2 7 8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4"/><path class="croix" d="m5 5 10 10M15 5 5 15"/></svg>
+          Légende
+        </button>
+      </div>
+    </header>
+
+    <aside id="recit" aria-label="Itinéraire et réglages" tabindex="-1">
       <img class="logo" src="./canopee-logo.webp" alt="Canopée" width="640" height="165" />
       <div class="itineraire">
         <div class="trajet-groupe">
@@ -127,7 +141,7 @@
       </button>
     </section>
 
-    <aside class="cle" id="cle" aria-label="Légende">
+    <aside class="cle" id="cle" aria-label="Légende" tabindex="-1">
       <div class="cle-entete">
         <h2 class="cle-titre">Légende</h2>
         <button type="button" class="cle-info" id="cle-info" aria-label="À propos des couleurs" aria-expanded="false" aria-controls="lecture-mode"><span aria-hidden="true">i</span></button>

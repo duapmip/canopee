@@ -15,6 +15,30 @@ import "./style.css";
 
 maplibregl.setWorkerUrl(mapWorkerUrl);
 
+const mobileBar = document.querySelector(".barre-mobile");
+const panelButtons = [...mobileBar.querySelectorAll("button[aria-controls]")];
+
+function closeMobilePanel() {
+  const active = panelButtons.find((button) => button.getAttribute("aria-expanded") === "true");
+  if (!active) return false;
+  active.setAttribute("aria-expanded", "false");
+  active.focus({ preventScroll: true });
+  return true;
+}
+
+for (const button of panelButtons) {
+  button.addEventListener("click", () => {
+    const opening = button.getAttribute("aria-expanded") === "false";
+    for (const other of panelButtons) {
+      other.setAttribute("aria-expanded", String(opening && other === button));
+    }
+    if (opening) document.getElementById(button.getAttribute("aria-controls")).focus({ preventScroll: true });
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.querySelector("dialog[open]")) closeMobilePanel();
+});
+
 const scene = await fetch("data/scene.json").then((r) => r.json());
 const treeMeta = await fetch("data/tree-cover.json").then((r) => r.json());
 const params = new URLSearchParams(location.search);
@@ -196,8 +220,13 @@ function applyShade(stops, presetId) {
 const SHADE_COLOR = shadeExpression(shadeStops);
 
 function padding() {
-  if (window.innerWidth < 760) {
-    return { top: Math.round(window.innerHeight * (window.innerWidth < 500 ? 0.5 : 0.48)), right: 10, bottom: 145, left: 10 };
+  if (mobileBar.offsetHeight) {
+    return {
+      top: Math.ceil(mobileBar.getBoundingClientRect().bottom) + 8,
+      bottom: Math.ceil(window.innerHeight - el.dock.getBoundingClientRect().top) + 8,
+      left: 12,
+      right: 12,
+    };
   }
   return { top: 24, right: 24, bottom: 92, left: 348 };
 }
@@ -911,11 +940,12 @@ map.on("load", () => {
     });
 });
 
-let lastNarrow = window.innerWidth < 760;
+let lastNarrow = Boolean(mobileBar.offsetHeight);
 window.addEventListener("resize", () => {
-  const narrow = window.innerWidth < 760;
+  const narrow = Boolean(mobileBar.offsetHeight);
   if (narrow !== lastNarrow) {
     lastNarrow = narrow;
+    closeMobilePanel();
     const bounds = pointA && pointB
       ? new maplibregl.LngLatBounds().extend(pointA).extend(pointB)
       : scene.bounds;
@@ -1136,6 +1166,7 @@ function renderStationList(profiles) {
     button.append(name, details);
     button.addEventListener("click", () => {
       const coords = profile.feature.geometry.coordinates;
+      closeMobilePanel();
       map.flyTo({ center: coords, zoom: 15.4, padding: padding(), duration: 450 });
       showStationPopup(profile.feature, coords, profile);
     });
@@ -1691,6 +1722,7 @@ function popup(feature, lngLat) {
 }
 
 function onMapClick(event) {
+  if (closeMobilePanel()) return;
   const ids = ["trajet-stations-velib", "velib-points", "stations-points", "points-eau", "lieux-frais", "parcs-frais", "manques", "projets"].filter((id) => map.getLayer(id));
   const feature = map.queryRenderedFeatures(event.point, { layers: ids })[0];
   if (feature) {
