@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Les arbres du 9e · Canopée</title>
+    <meta
+      name="description"
+      content="Explorer les arbres, les jardins et l’ombre des rues du 9e arrondissement de Paris."
+    />
+    <link rel="icon" href="./canopee-icon.png" />
+  </head>
+  <body>
+    <header class="top">
+      <a href="./" aria-label="Canopée, carte de Paris"
+        ><img src="./media/canopee-logo.svg" alt="Canopée"
+      /></a>
+      <span class="section-name">Atlas de quartier</span>
+      <nav>
+        <a href="./">Carte de Paris <span aria-hidden="true">↗</span></a
+        ><button id="sources">Sources</button>
+      </nav>
+    </header>
+    <main class="workspace">
+      <aside id="explorer" aria-label="Explorer le 9e">
+        <div class="rail-head">
+          <span class="eyebrow">Paris · 9<sup>e</sup> arrondissement</span
+          ><button class="mobile-only" id="hide-panel">Voir la carte ↓</button>
+        </div>
+        <section id="overview">
+          <h1>Les arbres du 9<sup>e</sup></h1>
+          <p class="intro">
+            De la rue au square, explorez les plantations et l’ombre au fil de
+            la journée.
+          </p>
+          <div class="numbers" id="numbers" aria-live="polite">
+            Chargement de l’inventaire…
+          </div>
+          <label class="search"
+            ><span aria-hidden="true">⌕</span
+            ><input
+              type="search"
+              id="query"
+              placeholder="Chercher une rue, un jardin…"
+              aria-label="Chercher une rue, un jardin ou un quartier"
+              autocomplete="off"
+          /></label>
+          <div
+            class="tabs"
+            id="tabs"
+            role="group"
+            aria-label="Lieux à explorer"
+          >
+            <button data-tab="quarters" aria-pressed="true">Quartiers</button
+            ><button data-tab="streets" aria-pressed="false">Rues</button
+            ><button data-tab="parks" aria-pressed="false">Jardins</button>
+          </div>
+          <p class="search-status" id="search-status" role="status"></p>
+          <div id="places"></div>
+          <section id="examples" hidden>
+            <h2>À explorer</h2>
+            <div id="example-links"></div>
+          </section>
+        </section>
+        <section
+          id="detail"
+          hidden
+          aria-label="Fiche de la sélection"
+        ></section>
+      </aside>
+      <section class="map-wrap" aria-label="Carte du 9e arrondissement">
+        <div id="map"></div>
+        <div class="modebar" role="group" aria-label="Vue de la carte">
+          <button data-mode="plan" aria-pressed="true">
+            <span class="mode-icon plan-icon" aria-hidden="true"></span
+            >Plantations
+          </button>
+          <button data-mode="relief" aria-pressed="false">3D</button>
+          <button data-mode="ombre" aria-pressed="false">
+            <span class="mode-icon shade-icon" aria-hidden="true"></span>Ombres
+          </button>
+          <button data-mode="photo" aria-pressed="false">
+            <span class="mode-icon photo-icon" aria-hidden="true"></span>Photo
+            aérienne
+          </button>
+        </div>
+        <div id="map-status" role="status">Ouverture du plan…</div>
+        <button
+          type="button"
+          id="recenter"
+          title="Recentrer sur le 9e"
+          aria-label="Recentrer sur le 9e"
+        >
+          ⌖
+        </button>
+        <div class="map-bottom">
+          <div id="time" hidden>
+            <label for="hour"
+              >Ombres du 25 juin 2026
+              <output id="hour-output" for="hour">16 h</output></label
+            >
+            <input
+              id="hour"
+              type="range"
+              min="7"
+              max="21"
+              value="16"
+              step="1"
+              aria-label="Heure de Paris"
+            />
+            <div class="scale-hours"><span>7 h</span><span>21 h</span></div>
+          </div>
+          <details id="legend">
+            <summary>Légende</summary>
+            <div id="legend-items"></div>
+            <label class="tree-toggle"
+              ><input type="checkbox" id="show-trees" checked /> Points des
+              arbres</label
+            >
+          </details>
+        </div>
+        <button
+          class="mobile-only mobile-explore"
+          id="show-panel"
+          aria-controls="explorer"
+          aria-expanded="false"
+        >
+          Explorer le 9<sup>e</sup> ↑
+        </button>
+        <small class="credit"
+          >Ville de Paris · IGN ·
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener"
+            >© OpenStreetMap</a
+          ></small
+        >
+      </section>
+    </main>
+    <dialog id="method">
+      <div class="dialog-head">
+        <h2>Sources et méthode</h2>
+        <form method="dialog">
+          <button aria-label="Fermer les sources">×</button>
+        </form>
+      </div>
+      <p id="source-date"></p>
+      <h3>Arbres et implantation</h3>
+      <p>
+        Le décompte retient les points « Arbre » situés dans les limites des
+        quatre quartiers du 9<sup>e</sup>. La Ville inventorie une partie des
+        arbres municipaux. Les arbres privés et les bosquets échappent notamment
+        à ce relevé. Une rue à zéro signifie qu’aucun point de cet inventaire ne
+        tombe dans son emprise.
+      </p>
+      <p>
+        L’emplacement résulte du croisement du point avec les contours du plan
+        de voirie et des jardins. Une absence de correspondance ou des surfaces
+        qui se chevauchent donnent « Indéterminé ». Un terre-plein peut être
+        central ou décalé. Les pointillés dessinent les axes piétons
+        cartographiés par OpenStreetMap dans certains jardins. La distance d’un
+        arbre est arrondie au mètre et porte sur l’axe le plus proche dans le
+        même jardin. La largeur des allées reste inconnue. La photo aérienne
+        complète cette lecture.
+      </p>
+      <p>
+        Les fiches regroupent les « Promenades ouvertes » et les jardins
+        partagés du jeu municipal, dont Valeyre. Le comptage d’un lieu porte sur
+        sa portion dans le 9<sup>e</sup>. Les emprises de rues et de jardins
+        peuvent se recouper.
+      </p>
+      <h3>Ombres et photographie</h3>
+      <p>
+        Le modèle projette au sol les volumes des bâtiments IGN de hauteur
+        connue, par ciel dégagé, avec le calcul solaire de Canopée. Les cours
+        intérieures sont conservées dans les emprises. La projection est limitée
+        à 180 m.
+      </p>
+      <p>
+        Pour les arbres, une couronne sphérique en feuilles est estimée à partir
+        de la hauteur déclarée. Son rayon vaut 30 % de la hauteur, borné entre
+        1,5 et 6 m et limité à la moitié de la hauteur. La vue 3D reprend cette
+        couronne et la hauteur déclarée. Sa projection au sol dépend de l’heure.
+        La largeur réelle, la taille récente et la densité du feuillage restent
+        inconnues.
+      </p>
+      <p>
+        La photographie aérienne IGN est du millésime 2024. Des plantations ou
+        travaux ultérieurs peuvent expliquer un écart avec l’inventaire.
+      </p>
+      <h3>Données ouvertes</h3>
+      <ul id="source-links">
+        <li>
+          <a
+            href="https://mairie09.paris.fr/pages/ou-se-rafraichir-dans-les-espaces-verts-du-9e-35799"
+            target="_blank"
+            rel="noopener"
+            >Espaces verts du 9ᵉ · Mairie du 9ᵉ</a
+          >
+        </li>
+        <li>
+          <a
+            href="https://data.iledefrance-mobilites.fr/explore/dataset/emplacement-des-gares-idf-data-generalisee/"
+            target="_blank"
+            rel="noopener"
+            >Points représentatifs des stations · Île-de-France Mobilités</a
+          >
+        </li>
+      </ul>
+    </dialog>
+    <script type="module" src="./src/paris-9.js"></script>
+  </body>
+</html>

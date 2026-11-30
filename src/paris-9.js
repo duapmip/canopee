@@ -1,0 +1,631 @@
+import "@fontsource/source-sans-3/latin-400.css";
+import "@fontsource/source-sans-3/latin-600.css";
+import "@fontsource/source-sans-3/latin-700.css";
+import "./paris-9.css";
+import { boundsOf, readLayer, startMap } from "./paris-9-map.js";
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => new Intl.NumberFormat("fr-FR").format(n);
+const norm = (s) =>
+  String(s ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+const plural = (n, unit) => fmt(n) + " " + unit + (n > 1 ? "s" : "");
+const dictionary = {
+  quarters: "Quartier",
+  streets: "Voie",
+  parks: "Jardin ou square",
+  trees: "Arbre",
+};
+const keys = {
+  quarters: "quartier",
+  streets: "voie",
+  parks: "jardin",
+  trees: "arbre",
+};
+const surfaces = {
+  sidewalk: "Trottoir",
+  median: "Terre-plein",
+  parks: "Jardin ou square",
+  unknown: "Indéterminé",
+};
+const parkNames = {
+  108: "Square Hector Berlioz",
+  109: "Square Montholon",
+  110: "Square d’Estienne d’Orves",
+  111: "Square d’Anvers – Jean-Claude Carrière",
+  112: "Square Alex Biscarre",
+  113: "Jardin de la mairie du 9ᵉ",
+  10165: "Jardin de la bibliothèque Thiers (fondation Dosne)",
+  10733: "Jardin Cromot du Bourg – Cour Cadet",
+  11834: "Jardin partagé Valeyre",
+  13434: "Jardin Pauline García Viardot",
+};
+const sourceLabels = {
+  "les-arbres": "Inventaire des arbres",
+  espaces_verts: "Espaces verts et assimilés",
+  quartier_paris: "Quartiers administratifs",
+  "denominations-emprises-voies-actuelles": "Nomenclature des voies",
+  "plan-de-voirie-trottoirs-emprises": "Emprises des trottoirs",
+  "plan-de-voirie-terre-pleins": "Terre-pleins",
+};
+const elem = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+};
+const button = (text, className, click) => {
+  const b = elem("button", text, className);
+  b.type = "button";
+  b.onclick = click;
+  return b;
+};
+const mobile = () => matchMedia("(max-width:740px)").matches;
+function panel(open) {
+  document.body.classList.toggle("panel-open", open);
+  $("show-panel").setAttribute("aria-expanded", String(open));
+}
+$("sources").onclick = () => $("method").showModal();
+$("method").onclick = (e) => {
+  if (e.target !== $("method")) return;
+  const r = e.target.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  )
+    e.target.close();
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("method").open && mobile()) panel(false);
+});
+$("legend").open = !mobile();
+
+const treeName = (p) =>
+  (p.name === "Erable" ? "Érable" : p.name) ||
+  p.genus ||
+  "Essence non renseignée";
+const nameOf = (k, f) =>
+  k === "trees" ? treeName(f.properties) : f.properties.name;
+const sortName = (a, b) => a.localeCompare(b, "fr", { sensitivity: "base" });
+function factList(entries) {
+  const dl = elem("dl", null, "facts");
+  for (const [label, value] of entries) {
+    const row = elem("div");
+    row.append(elem("dt", label), elem("dd", value ?? "Non renseigné"));
+    dl.append(row);
+  }
+  return dl;
+}
+
+async function init() {
+  const [atlas, buildings] = await Promise.all([
+    readLayer("atlas.json.gz"),
+    readLayer("buildings.json.gz"),
+  ]);
+  for (const f of atlas.parks)
+    f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
+  const byId = {},
+    members = {};
+  for (const k of Object.keys(keys)) {
+    byId[k] = new Map(atlas[k].map((f) => [f.properties.id, f]));
+    if (k !== "trees")
+      members[k] = new Map(atlas[k].map((f) => [f.properties.id, []]));
+  }
+  for (const f of atlas.trees)
+    for (const k of Object.keys(members)) {
+      for (const id of f.properties[k]) members[k].get(id)?.push(f);
+    }
+  const stations = await fetch("./data/stations.json").then((response) =>
+    response.json(),
+  );
+  function stationLink(feature) {
+    const [west, south, east, north] = boundsOf(feature),
+      x = (west + east) / 2,
+      y = (south + north) / 2;
+    const distance = (f) =>
+      Math.hypot(
+        (f.geometry.coordinates[0] - x) * 73300,
+        (f.geometry.coordinates[1] - y) * 111100,
+      );
+    const station = stations.features.reduce((a, b) =>
+      distance(a) < distance(b) ? a : b,
+    );
+    const link = elem(
+      "a",
+      "Ombre autour de la station " + station.properties.name + " ↗",
+      "station-link",
+    );
+    link.href =
+      "./?" + new URLSearchParams({ station: station.properties.id, h: hour });
+    link.dataset.station = station.properties.id;
+    return link;
+  }
+  let tab = "quarters",
+    mode = "plan",
+    hour = 16,
+    selection = null,
+    parent = null,
+    placeLimit = 20,
+    treeLimit = 12,
+    map;
+  const sourceDate = new Intl.DateTimeFormat("fr-FR", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(new Date(atlas.date));
+  $("source-date").textContent =
+    "Extraction locale du " +
+    sourceDate +
+    ". Les dates de mise à jour varient selon les couches.";
+  for (const [id, title] of Object.entries(sourceLabels)) {
+    const item = elem("li"),
+      link = elem("a", title);
+    link.href = "https://opendata.paris.fr/explore/dataset/" + id + "/";
+    link.target = "_blank";
+    link.rel = "noopener";
+    item.append(
+      link,
+      document.createTextNode(
+        " · Ville de Paris, ODbL · " + atlas.sources[id].processed.slice(0, 10),
+      ),
+    );
+    $("source-links").append(item);
+  }
+  for (const [title, url] of [
+    [
+      "Bâtiments et hauteurs · IGN BD TOPO",
+      "https://geoservices.ign.fr/bdtopo",
+    ],
+    ["Photographie 2024 · IGN BD ORTHO", "https://geoservices.ign.fr/bdortho"],
+  ]) {
+    const item = elem("li"),
+      link = elem("a", title);
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    item.append(link, " · Licence Ouverte");
+    $("source-links").append(item);
+  }
+  const osm = elem("li"),
+    osmLink = elem("a", "Allées piétonnes · © OpenStreetMap");
+  osmLink.href = "https://www.openstreetmap.org/copyright";
+  osmLink.target = "_blank";
+  osmLink.rel = "noopener";
+  osm.append(osmLink, " · ODbL · " + atlas.osmDate.slice(0, 10));
+  $("source-links").append(osm);
+  $("numbers").replaceChildren(
+    ...[
+      [atlas.trees.length, "arbres recensés"],
+      [atlas.streets.length, "voies"],
+      [atlas.parks.length, "jardins et squares"],
+    ].map(([value, label]) => {
+      const d = elem("div");
+      d.append(elem("b", fmt(value)), elem("small", label));
+      return d;
+    }),
+  );
+
+  function storeURL(push = false) {
+    const url = new URL(location.href);
+    for (const key of Object.values(keys)) url.searchParams.delete(key);
+    if (selection) url.searchParams.set(keys[selection.kind], selection.id);
+    if (mode === "plan") url.searchParams.delete("vue");
+    else url.searchParams.set("vue", mode);
+    if (mode === "ombre") url.searchParams.set("heure", hour);
+    else url.searchParams.delete("heure");
+    if (url.href !== location.href)
+      history[push ? "pushState" : "replaceState"]({}, "", url);
+  }
+
+  function placeRow(k, f, subtitle, end, action) {
+    const b = button(null, "place-row", action),
+      text = elem("span");
+    text.append(elem("b", nameOf(k, f)));
+    if (subtitle) text.append(elem("small", subtitle));
+    b.append(
+      elem("i", null, "place-symbol " + k),
+      text,
+      elem("span", end, "row-end"),
+    );
+    return b;
+  }
+  function showPlaces() {
+    const q = norm($("query").value);
+    const kinds = q ? ["quarters", "streets", "parks"] : [tab];
+    let entries = kinds.flatMap((k) => atlas[k].map((f) => ({ k, f })));
+    if (q)
+      entries = entries.filter(({ k, f }) => norm(nameOf(k, f)).includes(q));
+    entries.sort((a, b) => sortName(nameOf(a.k, a.f), nameOf(b.k, b.f)));
+    $("tabs").hidden = Boolean(q);
+    $("search-status").textContent = q
+      ? plural(entries.length, "résultat")
+      : "";
+    const list = $("places");
+    list.replaceChildren();
+    for (const { k, f } of entries.slice(0, placeLimit)) {
+      const n = members[k].get(f.properties.id).length;
+      list.append(
+        placeRow(
+          k,
+          f,
+          q ? dictionary[k] : plural(n, "arbre") + " dans l’emprise",
+          q ? fmt(n) : "",
+          () => select(k, f.properties.id),
+        ),
+      );
+    }
+    if (!entries.length)
+      list.append(elem("p", "Aucun lieu trouvé dans le 9ᵉ.", "empty"));
+    if (entries.length > placeLimit)
+      list.append(
+        button("Voir plus de lieux", "more", () => {
+          placeLimit += 30;
+          showPlaces();
+        }),
+      );
+    $("examples").hidden = !!q || tab !== "quarters";
+  }
+
+  function showDetail() {
+    const box = $("detail");
+    const { kind, id } = selection,
+      f = byId[kind].get(id),
+      p = f.properties;
+    box.replaceChildren(
+      button(
+        parent
+          ? "← " + nameOf(parent.kind, byId[parent.kind].get(parent.id))
+          : "← Tous les lieux",
+        "back",
+        () => {
+          if (parent) {
+            const back = parent;
+            select(back.kind, back.id);
+          } else select(null);
+        },
+      ),
+      elem(
+        "span",
+        kind === "trees"
+          ? "Inventaire municipal · arbre nº " + id
+          : dictionary[kind],
+        "group-type",
+      ),
+      elem("h2", nameOf(kind, f), "detail-title"),
+    );
+    if (kind === "trees") {
+      const latin = [p.genus, p.species, p.cultivar].filter(Boolean).join(" ");
+      if (latin) box.append(elem("p", latin, "summary-text"));
+      box.append(
+        factList([
+          ["Hauteur déclarée", p.h ? fmt(p.h) + " m" : null],
+          ["Circonférence du tronc", p.trunk ? fmt(p.trunk) + " cm" : null],
+          [
+            "Stade de développement",
+            p.stage === "Jeune (arbre)Adulte" ? "Jeune adulte" : p.stage,
+          ],
+          ["Implantation déduite", surfaces[p.surface]],
+          ["Domaine municipal", p.domain],
+        ]),
+      );
+      if (Number.isFinite(p.pathMeters))
+        box.append(
+          elem(
+            "p",
+            "Axe d’allée cartographié le plus proche dans ce jardin · " +
+              (p.pathMeters === 0
+                ? "moins de 1 m"
+                : "environ " + p.pathMeters + " m") +
+              ".",
+            "source-note",
+          ),
+        );
+      if (p.address)
+        box.append(
+          elem("h3", "Adresse de l’inventaire", "minor-title"),
+          elem(
+            "p",
+            [p.address, p.extra].filter(Boolean).join(" · "),
+            "summary-text",
+          ),
+        );
+      box.append(elem("h3", "Sur le plan", "minor-title"));
+      for (const k of ["parks", "streets", "quarters"])
+        for (const placeId of p[k]) {
+          const place = byId[k].get(placeId);
+          if (place)
+            box.append(
+              placeRow(k, place, dictionary[k], "", () => select(k, placeId)),
+            );
+        }
+      return;
+    }
+    const trees = members[kind].get(id);
+    const count = elem("div", null, "rail-tree");
+    count.append(
+      elem("strong", fmt(trees.length)),
+      elem("span", trees.length > 1 ? "arbres recensés" : "arbre recensé"),
+    );
+    box.append(count);
+    if (kind === "parks" && p.area)
+      box.append(
+        elem(
+          "p",
+          fmt(p.area) + " m² · surface publiée par la Ville",
+          "source-note",
+        ),
+      );
+    if (kind === "parks") {
+      if (id === "10733") {
+        const note = elem(
+          "p",
+          "La Ville décrit des tilleuls de Mongolie, des magnolias et des cornouillers, plantés en façade et dans les jardinières de la cour. ",
+          "source-note",
+        );
+        const link = elem("a", "Fiche de la Ville");
+        link.href =
+          "https://www.paris.fr/lieux/jardin-cromot-du-bourg-cour-cadet-19713";
+        link.target = "_blank";
+        link.rel = "noopener";
+        note.append(link);
+        box.append(note);
+      }
+      if (id === "108" || id === "111") {
+        const note = elem(
+          "p",
+          "La mairie signale des travaux en 2026, après la prise de vue aérienne. ",
+          "source-note",
+        );
+        const link = elem("a", "Travaux dans les squares");
+        link.href =
+          "https://mairie09.paris.fr/pages/point-d-etape-sur-les-travaux-dans-les-squares-de-l-arrondissement-33747";
+        link.target = "_blank";
+        link.rel = "noopener";
+        note.append(link);
+        box.append(note);
+      }
+      const hasPaths = atlas.paths.some((path) => path.properties.park === id);
+      box.append(
+        elem(
+          "p",
+          hasPaths
+            ? "Les pointillés suivent les axes des allées cartographiées."
+            : "Allées intérieures non renseignées dans le plan. La photo aérienne permet d’examiner le jardin.",
+          "source-note",
+        ),
+      );
+    }
+    box.append(stationLink(f));
+    if (!trees.length) {
+      box.append(
+        elem(
+          "p",
+          "Aucun point de l’inventaire municipal dans cette emprise.",
+          "empty",
+        ),
+      );
+      return;
+    }
+    const heights = trees.map((f) => f.properties.h).filter(Number.isFinite);
+    const counts = new Map();
+    for (const f of trees) {
+      const name = treeName(f.properties);
+      counts.set(name, 1 + (counts.get(name) ?? 0));
+    }
+    if (heights.length)
+      box.append(
+        elem(
+          "p",
+          "Hauteurs déclarées de " +
+            Math.min(...heights) +
+            " à " +
+            Math.max(...heights) +
+            " m.",
+          "summary-text",
+        ),
+      );
+    box.append(
+      elem("h3", "Implantation des arbres", "minor-title"),
+      factList(
+        Object.entries(surfaces).map(([k, label]) => [
+          label,
+          fmt(trees.filter((f) => f.properties.surface === k).length),
+        ]),
+      ),
+    );
+    box.append(
+      elem("h3", "Essences les plus recensées", "minor-title"),
+      elem(
+        "p",
+        [...counts]
+          .sort((a, b) => b[1] - a[1] || sortName(a[0], b[0]))
+          .slice(0, 4)
+          .map(([name, n]) => name + " (" + fmt(n) + ")")
+          .join(" · "),
+        "essences",
+      ),
+    );
+    box.append(elem("h3", "Arbres de la fiche", "minor-title"));
+    const sorted = trees
+      .slice()
+      .sort(
+        (a, b) =>
+          sortName(treeName(a.properties), treeName(b.properties)) ||
+          Number(a.properties.id) - Number(b.properties.id),
+      );
+    for (const tree of sorted.slice(0, treeLimit)) {
+      const t = tree.properties;
+      box.append(
+        placeRow(
+          "trees",
+          tree,
+          "Nº " + t.id + " · " + surfaces[t.surface],
+          t.h ? fmt(t.h) + " m" : "",
+          () => select("trees", t.id),
+        ),
+      );
+    }
+    if (trees.length > treeLimit)
+      box.append(
+        button("Voir plus d’arbres", "more", () => {
+          treeLimit += 30;
+          showDetail();
+        }),
+      );
+  }
+  function select(
+    kind,
+    id,
+    { historyChange = true, open = true, duration } = {},
+  ) {
+    const f = kind && byId[kind]?.get(id);
+    if (kind && !f) return;
+    parent =
+      kind === "trees" &&
+      selection &&
+      selection.kind !== "trees" &&
+      f.properties[selection.kind].includes(selection.id)
+        ? selection
+        : null;
+    selection = kind ? { kind, id } : null;
+    treeLimit = 12;
+    $("detail").hidden = !kind;
+    $("overview").hidden = !!kind;
+    if (kind) showDetail();
+    else showPlaces();
+    if (mobile() && open) panel(true);
+    map?.locate(f, kind, duration);
+    $("explorer").scrollTop = 0;
+    $("show-panel").textContent = kind ? "Voir la fiche ↑" : "Explorer le 9ᵉ ↑";
+    if (historyChange) storeURL(true);
+  }
+
+  const legends = {
+    plan: [
+      ["#267b59", "Arbre recensé"],
+      ["#d5e0e1", "Trottoir"],
+      ["#edc284", "Terre-plein"],
+      ["#b5dcb6", "Jardin ou square"],
+      ["#88785b", "Axe d’allée"],
+    ],
+    relief: [
+      ["#589771", "Couronne estimée"],
+      ["#dfdcd2", "Bâti IGN"],
+    ],
+    ombre: [
+      ["#8caccb", "Ombre du bâti"],
+      ["#3e9076", "Ombre estimée des arbres"],
+      ["#267b59", "Pied de l’arbre"],
+    ],
+    photo: [
+      ["#faffed", "Pied de l’arbre"],
+      ["#476c7a", "Limite du 9ᵉ"],
+    ],
+  };
+  function renderMode(updateUrl = true) {
+    for (const b of document.querySelectorAll("[data-mode]"))
+      b.setAttribute("aria-pressed", String(mode === b.dataset.mode));
+    $("time").hidden = mode !== "ombre";
+    $("hour").value = hour;
+    $("hour-output").textContent = hour + " h";
+    $("hour").setAttribute("aria-valuetext", hour + " heures, heure de Paris");
+    $("legend-items").replaceChildren(
+      ...legends[mode].map(([c, label]) => {
+        const key = elem("span", null, "key"),
+          swatch = elem("i", null, "swatch");
+        swatch.style.background = c;
+        key.append(swatch, label);
+        return key;
+      }),
+    );
+    if (mode === "photo")
+      $("legend-items").append(
+        elem("span", "Photographie IGN · 2024", "source-note"),
+      );
+    for (const a of document.querySelectorAll("[data-station]"))
+      a.href =
+        "./?" + new URLSearchParams({ station: a.dataset.station, h: hour });
+    map?.setMode(mode, hour);
+    if (updateUrl) storeURL();
+  }
+  function restore(initial = false) {
+    const u = new URLSearchParams(location.search);
+    mode = Object.hasOwn(legends, u.get("vue")) ? u.get("vue") : "plan";
+    const h = Number(u.get("heure"));
+    hour = Number.isInteger(h) && h >= 7 && h <= 21 ? h : 16;
+    const k = Object.keys(keys).find((k) => byId[k].has(u.get(keys[k])));
+    select(k, k && u.get(keys[k]), {
+      historyChange: false,
+      open: !!k,
+      duration: initial ? 0 : 250,
+    });
+    renderMode(false);
+  }
+
+  $("tabs").onclick = (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (!b) return;
+    tab = b.dataset.tab;
+    placeLimit = 20;
+    for (const b of $("tabs").children)
+      b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
+    showPlaces();
+  };
+  $("query").oninput = () => {
+    placeLimit = 20;
+    showPlaces();
+  };
+  for (const [k, id, caption] of [
+    ["streets", "13900", "Les plantations du terre-plein"],
+    ["parks", "111", "Les arbres autour des allées"],
+  ]) {
+    const f = byId[k].get(id);
+    if (f)
+      $("example-links").append(
+        placeRow(k, f, caption, "", () => select(k, id)),
+      );
+  }
+  function toggleExplorer(open) {
+    panel(open);
+    if (selection)
+      map?.locate(byId[selection.kind].get(selection.id), selection.kind);
+    $(open ? "hide-panel" : "show-panel").focus();
+  }
+  $("show-panel").onclick = () => toggleExplorer(true);
+  $("hide-panel").onclick = () => toggleExplorer(false);
+  $("recenter").onclick = () => {
+    select(null, null, { open: false });
+    panel(false);
+    map?.locate(null, null);
+  };
+  for (const b of document.querySelectorAll("[data-mode]"))
+    b.onclick = () => {
+      mode = b.dataset.mode;
+      renderMode();
+    };
+  $("hour").oninput = () => {
+    hour = Number($("hour").value);
+    renderMode();
+  };
+  restore(true);
+  try {
+    map = await startMap(atlas, buildings, (k, id) => select(k, id));
+    restore(true);
+  } catch (error) {
+    console.error(error);
+    $("map-status").textContent =
+      "Le plan nécessite WebGL. Les fiches restent accessibles dans l’explorateur.";
+  }
+  window.addEventListener("popstate", () => restore());
+}
+
+init().catch((error) => {
+  console.error(error);
+  $("map-status").textContent = "L’inventaire local n’a pas pu être ouvert.";
+  $("numbers").textContent = "Données indisponibles. Rechargez la page.";
+});

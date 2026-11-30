@@ -65,6 +65,12 @@ Certaines emprises de bâtiment n'ont pas de hauteur : elles sont figurées en p
 
 Relier les stations à leurs entrées réelles, calculer les distances par le chemin piéton, intégrer les horaires et l'accessibilité des lieux frais, documenter les projets de végétalisation localisés et étendre l'analyse au reste de l'Île-de-France.
 
+## Atlas local du 9ᵉ arrondissement
+
+La page `/paris-9` explore les rues, les quatre quartiers et les jardins du 9ᵉ. Le plan, les volumes 3D, les ombres horaires et les photographies 2024 sont servis depuis `public/data/paris-9/`. Une fiche conserve son adresse locale, par exemple `/paris-9?voie=13900` pour l’avenue Trudaine et `/paris-9?jardin=111&vue=photo` pour le square d’Anvers. Le panneau Sources précise les périmètres et les hypothèses.
+
+Pour actualiser les données municipales, les axes d’allées OpenStreetMap et les photos IGN, lancer `uv run scripts/prepare-paris-9.py` depuis le dépôt. Le script extrait aussi les bâtiments des fichiers Canopée existants. Puis `uv run scripts/prepare-paris-9-shadows.py` recalcule les 15 heures du 25 juin 2026 à partir de ces volumes. Les extraits Paris Data et OpenStreetMap sont sous ODbL. Les données IGN sont sous Licence Ouverte. L’ouverture habituelle du prototype utilise directement les fichiers préparés.
+
 ## Installation et utilisation
 
 Node.js récent et un navigateur compatible avec `DecompressionStream` sont nécessaires. Les données préparées et compressées sont incluses dans `public/data/` : la démo démarre sans recalculer toutes les rues.
