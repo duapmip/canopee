@@ -403,31 +403,6 @@ h2 {
   background: #17394d;
   color: white;
 }
-.mode-icon {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-}
-.plan-icon {
-  border-radius: 55% 13% 55% 15%;
-  border: 1.5px solid currentColor;
-  transform: rotate(-13deg);
-}
-.shade-icon {
-  border: 1px solid currentColor;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
-  border-radius: 50%;
-}
-.photo-icon {
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  background: linear-gradient(
-    140deg,
-    transparent 48%,
-    currentColor 49% 64%,
-    transparent 65%
-  );
-}
 #recenter {
   position: absolute;
   top: 16px;
@@ -510,10 +485,6 @@ h2 {
 }
 .maplibregl-ctrl-bottom-left {
   pointer-events: none;
-}
-#time {
-  padding: 10px 13px 6px;
-  width: min(290px, 100%);
 }
 #time label {
   display: flex;
@@ -654,10 +625,6 @@ dialog a {
     padding: 6px 8px;
     font-size: 13px;
   }
-  .mode-icon {
-    width: 10px;
-    height: 10px;
-  }
   #recenter {
     right: 8px;
     top: 10px;
@@ -690,9 +657,6 @@ dialog a {
   .maplibregl-ctrl-bottom-left {
     bottom: 0;
   }
-  #time {
-    width: 235px;
-  }
 }
 @media (max-width: 360px) {
   .modebar button {
@@ -716,7 +680,58 @@ dialog a {
     padding: 6px;
     gap: 4px;
   }
-  .modebar .mode-icon {
-    display: none;
+}
+.modebar #photo {
+  border-left: 1px solid var(--rule);
+  margin-left: 3px;
+}
+#time {
+  position: absolute;
+  bottom: 32px;
+  right: 14px;
+  width: min(276px, 40%);
+  padding: 9px 13px 6px;
+}
+.time-head,
+.time-track {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.time-track {
+  margin-top: 5px;
+}
+.time-track #play {
+  font: 13px/1 Arial;
+  background: #17394d;
+  color: white;
+  border-radius: 5px;
+  min-width: 31px;
+  height: 28px;
+}
+#time .time-track input {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+}
+#time .scale-hours {
+  margin-left: 39px;
+}
+@media (max-width: 740px) {
+  #time {
+    bottom: 77px;
+    right: 9px;
+    width: min(225px, 65%);
+  }
+  .map-bottom:has(#legend[open]) {
+    bottom: 166px;
+    max-height: calc(100% - 230px);
+    overflow-y: auto;
+  }
+  body.panel-open #time {
+    bottom: calc(52dvh + 8px);
+    right: 9px;
+    width: min(225px, 70%);
   }
 }

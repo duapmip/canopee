@@ -2,6 +2,7 @@ import "@fontsource/source-sans-3/latin-400.css";
 import "@fontsource/source-sans-3/latin-600.css";
 import "@fontsource/source-sans-3/latin-700.css";
 import "./paris-9.css";
+import { treeModel } from "./paris-9-trees.js";
 import { boundsOf, readLayer, startMap } from "./paris-9-map.js";
 
 const $ = (id) => document.getElementById(id);
@@ -104,9 +105,10 @@ function factList(entries) {
 }
 
 async function init() {
-  const [atlas, buildings] = await Promise.all([
+  const [atlas, buildings, canopy] = await Promise.all([
     readLayer("atlas.json.gz"),
     readLayer("buildings.json.gz"),
+    readLayer("canopy-2021.json.gz"),
   ]);
   for (const f of atlas.parks)
     f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
@@ -121,6 +123,18 @@ async function init() {
     for (const k of Object.keys(members)) {
       for (const id of f.properties[k]) members[k].get(id)?.push(f);
     }
+  const models = atlas.trees
+    .map((f) => treeModel(f, canopy.crowns))
+    .filter(Boolean);
+  const modelById = new Map(models.map((m) => [m.id, m]));
+  const aerialCount = models.filter((m) => m.aerial).length;
+  $("coverage").textContent =
+    fmt(atlas.trees.length) +
+    " arbres recensés dans le contour du 9ᵉ. " +
+    fmt(models.length) +
+    " hauteurs renseignées. Pour " +
+    fmt(aerialCount) +
+    " arbres, la largeur de la couronne s’appuie aussi sur le couvert végétal détecté en 2021.";
   const stations = await fetch("./data/stations.json").then((response) =>
     response.json(),
   );
@@ -147,7 +161,11 @@ async function init() {
     return link;
   }
   let tab = "quarters",
-    mode = "plan",
+    camera = "plan",
+    photo = false,
+    shadows = true,
+    restoring = false,
+    playTimer,
     hour = 16,
     selection = null,
     parent = null,
@@ -200,7 +218,7 @@ async function init() {
   $("source-links").append(osm);
   $("numbers").replaceChildren(
     ...[
-      [atlas.trees.length, "arbres recensés"],
+      [atlas.trees.length, "arbres municipaux"],
       [atlas.streets.length, "voies"],
       [atlas.parks.length, "jardins et squares"],
     ].map(([value, label]) => {
@@ -214,9 +232,13 @@ async function init() {
     const url = new URL(location.href);
     for (const key of Object.values(keys)) url.searchParams.delete(key);
     if (selection) url.searchParams.set(keys[selection.kind], selection.id);
-    if (mode === "plan") url.searchParams.delete("vue");
-    else url.searchParams.set("vue", mode);
-    if (mode === "ombre") url.searchParams.set("heure", hour);
+    if (camera === "plan") url.searchParams.delete("vue");
+    else url.searchParams.set("vue", camera);
+    if (photo) url.searchParams.set("fond", "photo");
+    else url.searchParams.delete("fond");
+    if (!shadows) url.searchParams.set("ombres", "0");
+    else url.searchParams.delete("ombres");
+    if (hour !== 16) url.searchParams.set("heure", hour);
     else url.searchParams.delete("heure");
     if (url.href !== location.href)
       history[push ? "pushState" : "replaceState"]({}, "", url);
@@ -313,6 +335,23 @@ async function init() {
           ["Domaine municipal", p.domain],
         ]),
       );
+      const m = modelById.get(id);
+      if (m) {
+        box.append(
+          elem("h3", "Couronne utilisée pour l’ombre", "minor-title"),
+          elem(
+            "p",
+            fmt(Math.round(2 * m.rx * 10) / 10) +
+              " × " +
+              fmt(Math.round(2 * m.ry * 10) / 10) +
+              " m · " +
+              (m.aerial
+                ? "largeurs estimées sur une tache isolée du relevé aérien de 2021."
+                : "largeurs estimées à partir de la hauteur déclarée."),
+            "source-note",
+          ),
+        );
+      }
       if (Number.isFinite(p.pathMeters))
         box.append(
           elem(
@@ -505,37 +544,30 @@ async function init() {
     if (historyChange) storeURL(true);
   }
 
-  const legends = {
-    plan: [
-      ["#267b59", "Arbre recensé"],
-      ["#d5e0e1", "Trottoir"],
-      ["#edc284", "Terre-plein"],
-      ["#b5dcb6", "Jardin ou square"],
-      ["#88785b", "Axe d’allée"],
-    ],
-    relief: [
-      ["#589771", "Couronne estimée"],
-      ["#dfdcd2", "Bâti IGN"],
-    ],
-    ombre: [
-      ["#8caccb", "Ombre du bâti"],
-      ["#3e9076", "Ombre estimée des arbres"],
-      ["#267b59", "Pied de l’arbre"],
-    ],
-    photo: [
-      ["#faffed", "Pied de l’arbre"],
-      ["#476c7a", "Limite du 9ᵉ"],
-    ],
-  };
-  function renderMode(updateUrl = true) {
-    for (const b of document.querySelectorAll("[data-mode]"))
-      b.setAttribute("aria-pressed", String(mode === b.dataset.mode));
-    $("time").hidden = mode !== "ombre";
+  function cameraButtons() {
+    for (const b of document.querySelectorAll("[data-camera]"))
+      b.setAttribute("aria-pressed", String(camera === b.dataset.camera));
+  }
+  function display(updateUrl = true) {
+    cameraButtons();
+    $("photo").setAttribute("aria-pressed", String(photo));
+    $("show-shadows").checked = shadows;
     $("hour").value = hour;
     $("hour-output").textContent = hour + " h";
     $("hour").setAttribute("aria-valuetext", hour + " heures, heure de Paris");
+    const keys = [];
+    if (shadows)
+      keys.push(["#819db8", "Ombre du bâti"], ["#548c85", "Ombre des arbres"]);
+    if (!photo)
+      keys.push(
+        ["#d5e0e1", "Trottoir"],
+        ["#edc284", "Terre-plein"],
+        ["#b5dcb6", "Jardin ou square"],
+      );
+    if ($("show-cover").checked)
+      keys.push(["#a164b5", "Végétation ≥ 3 m en 2021"]);
     $("legend-items").replaceChildren(
-      ...legends[mode].map(([c, label]) => {
+      ...keys.map(([c, label]) => {
         const key = elem("span", null, "key"),
           swatch = elem("i", null, "swatch");
         swatch.style.background = c;
@@ -543,28 +575,44 @@ async function init() {
         return key;
       }),
     );
-    if (mode === "photo")
+    if (photo)
       $("legend-items").append(
-        elem("span", "Photographie IGN · 2024", "source-note"),
+        elem(
+          "span",
+          "Photo IGN 2024 · les ombres photographiées restent fixes.",
+          "source-note",
+        ),
       );
     for (const a of document.querySelectorAll("[data-station]"))
       a.href =
         "./?" + new URLSearchParams({ station: a.dataset.station, h: hour });
-    map?.setMode(mode, hour);
+    map?.setPhoto(photo);
+    map?.setShadows(hour, shadows);
     if (updateUrl) storeURL();
   }
   function restore(initial = false) {
-    const u = new URLSearchParams(location.search);
-    mode = Object.hasOwn(legends, u.get("vue")) ? u.get("vue") : "plan";
-    const h = Number(u.get("heure"));
-    hour = Number.isInteger(h) && h >= 7 && h <= 21 ? h : 16;
-    const k = Object.keys(keys).find((k) => byId[k].has(u.get(keys[k])));
-    select(k, k && u.get(keys[k]), {
-      historyChange: false,
-      open: !!k,
-      duration: initial ? 0 : 250,
-    });
-    renderMode(false);
+    restoring = true;
+    try {
+      const u = new URLSearchParams(location.search);
+      stopPlay();
+      camera = u.get("vue") === "relief" ? "relief" : "plan";
+      photo = u.get("fond") === "photo" || u.get("vue") === "photo";
+      shadows = u.has("ombres")
+        ? u.get("ombres") !== "0"
+        : u.get("vue") !== "photo";
+      map?.aimCamera(camera === "relief", 0);
+      const h = Number(u.get("heure"));
+      hour = Number.isInteger(h) && h >= 7 && h <= 21 ? h : 16;
+      const k = Object.keys(keys).find((k) => byId[k].has(u.get(keys[k])));
+      select(k, k && u.get(keys[k]), {
+        historyChange: false,
+        open: !!k && !initial,
+        duration: initial ? 0 : 250,
+      });
+      display(false);
+    } finally {
+      restoring = false;
+    }
   }
 
   $("tabs").onclick = (e) => {
@@ -603,18 +651,68 @@ async function init() {
     panel(false);
     map?.locate(null, null);
   };
-  for (const b of document.querySelectorAll("[data-mode]"))
+  function stopPlay() {
+    clearInterval(playTimer);
+    playTimer = undefined;
+    $("play").textContent = "▶";
+    $("play").setAttribute("aria-label", "Lire la journée");
+    $("play").title = "Lire la journée";
+  }
+  $("play").onclick = () => {
+    if (playTimer) {
+      stopPlay();
+      return;
+    }
+    shadows = true;
+    display();
+    $("play").textContent = "Ⅱ";
+    $("play").setAttribute("aria-label", "Mettre en pause");
+    $("play").title = "Mettre en pause";
+    playTimer = setInterval(() => {
+      hour = hour === 21 ? 7 : hour + 1;
+      display();
+    }, 1100);
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopPlay();
+  });
+  for (const b of document.querySelectorAll("[data-camera]"))
     b.onclick = () => {
-      mode = b.dataset.mode;
-      renderMode();
+      camera = b.dataset.camera;
+      cameraButtons();
+      storeURL();
+      map?.aimCamera(camera === "relief");
     };
+  $("photo").onclick = () => {
+    photo = !photo;
+    display();
+  };
+  $("show-shadows").onchange = (e) => {
+    shadows = e.target.checked;
+    if (!shadows) stopPlay();
+    display();
+  };
+  $("show-cover").onchange = () => display();
   $("hour").oninput = () => {
+    stopPlay();
     hour = Number($("hour").value);
-    renderMode();
+    shadows = true;
+    display();
   };
   restore(true);
   try {
-    map = await startMap(atlas, buildings, (k, id) => select(k, id));
+    map = await startMap(
+      atlas,
+      buildings,
+      canopy,
+      models,
+      (k, id) => select(k, id),
+      (raised, save) => {
+        camera = raised ? "relief" : "plan";
+        cameraButtons();
+        if (save && !restoring) storeURL();
+      },
+    );
     restore(true);
   } catch (error) {
     console.error(error);

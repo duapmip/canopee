@@ -1,8 +1,7 @@
 import * as ml from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { radiusOf, treeVolumes } from "./paris-9-trees.js";
-import { sunPosition } from "./sun.js";
+import { projectedTreeShadows, summerSun } from "./paris-9-trees.js";
 
 ml.setWorkerUrl(worker);
 const directory = "./data/paris-9/";
@@ -75,44 +74,14 @@ export function boundsOf(feature) {
   return bounds;
 }
 
-function treeShadows(trees, hour) {
-  const { altitude, azimuth } = sunPosition(
-    new Date(Date.UTC(2026, 5, 25, hour - 2)),
-    48.877,
-    2.338,
-  );
-  const sx = -Math.sin(azimuth),
-    sy = -Math.cos(azimuth);
-  return collection(
-    trees
-      .filter((f) => f.properties.h > 0)
-      .map((f) => {
-        const [lon, lat] = f.geometry.coordinates,
-          h = f.properties.h;
-        const r = radiusOf(h);
-        const offset = (h - r) / Math.tan(altitude),
-          major = r / Math.sin(altitude);
-        const metersLon = 111320 * Math.cos((lat * Math.PI) / 180);
-        const ring = Array.from({ length: 24 }, (_, i) => {
-          const t = (i * Math.PI) / 12,
-            along = offset + major * Math.cos(t),
-            across = r * Math.sin(t);
-          return [
-            lon + (sx * along - sy * across) / metersLon,
-            lat + (sy * along + sx * across) / 110540,
-          ];
-        });
-        ring.push(ring[0]);
-        return {
-          type: "Feature",
-          properties: {},
-          geometry: { type: "Polygon", coordinates: [ring] },
-        };
-      }),
-  );
-}
-
-export async function startMap(atlas, buildings, onPick) {
+export async function startMap(
+  atlas,
+  buildings,
+  canopy,
+  models,
+  onPick,
+  onCamera,
+) {
   const [w, s, e, n] = atlas.bounds;
   const outer = [
     [w - 0.2, s - 0.2],
@@ -144,6 +113,7 @@ export async function startMap(atlas, buildings, onPick) {
     boundary: atlas.boundary,
     mask,
     buildings,
+    historicCover: canopy.cover,
     selected: empty(),
     selectedTree: empty(),
     buildingShade: empty(),
@@ -177,8 +147,12 @@ export async function startMap(atlas, buildings, onPick) {
       zoomValue(14, 0.8, 17, 1.8, 20, 3),
       [2, 1.7],
     ),
-    fill("buildingShade", "buildingShade", "#8caccb"),
-    fill("treeShade", "treeShade", "#3e9076", 0.65),
+    {
+      ...fill("historicCover", "historicCover", "#a164b5", 0.37),
+      layout: { visibility: "none" },
+    },
+    fill("treeShade", "treeShade", "#548c85", 0.75),
+    fill("buildingShade", "buildingShade", "#819db8", 0.83),
     fill("buildings", "buildings", "#deddd5"),
     line(
       "buildingEdges",
@@ -216,25 +190,41 @@ export async function startMap(atlas, buildings, onPick) {
     zoom: 14.5,
     minZoom: 13,
     maxZoom: 21,
-    maxPitch: 65,
+    maxPitch: 70,
     maxBounds: [
       [w - 0.018, s - 0.012],
       [e + 0.018, n + 0.012],
     ],
-    dragRotate: false,
+    dragRotate: true,
+    touchPitch: true,
+    locale: {
+      "NavigationControl.ResetBearing":
+        "Glisser pour tourner et incliner, cliquer pour le nord",
+      "NavigationControl.ZoomIn": "Zoomer",
+      "NavigationControl.ZoomOut": "Dézoomer",
+    },
     pitchWithRotate: true,
     canvasContextAttributes: { antialias: true },
   });
-  map.touchZoomRotate.disableRotation();
-  map.addControl(new ml.NavigationControl({ showCompass: false }), "top-right");
+  map.touchZoomRotate.enableRotation();
+  map.addControl(
+    new ml.NavigationControl({ showCompass: true, visualizePitch: true }),
+    "top-right",
+  );
   map.addControl(
     new ml.ScaleControl({ maxWidth: 85, unit: "metric" }),
     "bottom-left",
   );
   let revision = 0,
     photosAdded = false,
-    reliefAdded = false,
+    photoActive = false,
     reliefActive = false;
+  let relief,
+    loadingRelief,
+    wantedHour,
+    activeSun = summerSun(16),
+    shadowsEnabled = true;
+  const hourlyBuildings = new Map();
   const status = document.getElementById("map-status");
   await new Promise((resolve, reject) => {
     const fail = (event) =>
@@ -250,6 +240,11 @@ export async function startMap(atlas, buildings, onPick) {
   const treeVisible = () =>
     visibility("trees", document.getElementById("show-trees").checked);
   document.getElementById("show-trees").addEventListener("change", treeVisible);
+  document
+    .getElementById("show-cover")
+    .addEventListener("change", (e) =>
+      visibility("historicCover", e.target.checked),
+    );
   const sourceData = (id, data) => map.getSource(id).setData(data);
   const fit = (bounds, maxZoom, duration = 350) => {
     const mobilePanel =
@@ -267,8 +262,8 @@ export async function startMap(atlas, buildings, onPick) {
     map.fitBounds(bounds, {
       padding,
       maxZoom,
-      pitch: reliefActive ? 48 : 0,
-      bearing: reliefActive ? -15 : 0,
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
       maxDuration: 400,
       duration: matchMedia("(prefers-reduced-motion: reduce)").matches
         ? 0
@@ -285,73 +280,51 @@ export async function startMap(atlas, buildings, onPick) {
       duration,
     );
   }
-  async function setMode(mode, hour) {
-    const version = ++revision;
-    const photo = mode === "photo",
-      shade = mode === "ombre",
-      relief = mode === "relief";
-    if (relief && !reliefAdded) {
-      map.addSource("crowns", {
-        type: "geojson",
-        data: treeVolumes(atlas.trees),
-        tolerance: 0,
-        maxzoom: 20,
-      });
-      map.addLayer(
-        {
-          id: "volumes",
-          type: "fill-extrusion",
-          source: "buildings",
-          filter: [">", ["get", "h"], 0],
-          paint: {
-            "fill-extrusion-color": "#dfdcd2",
-            "fill-extrusion-height": ["get", "h"],
-          },
-        },
-        "quarterNames",
-      );
-      map.addLayer(
-        {
-          id: "crowns",
-          type: "fill-extrusion",
-          source: "crowns",
-          paint: {
-            "fill-extrusion-color": [
-              "match",
-              ["get", "part"],
-              "tronc",
-              "#866a49",
-              "#589771",
-            ],
-            "fill-extrusion-height": ["get", "top"],
-            "fill-extrusion-base": ["get", "base"],
-          },
-        },
-        "quarterNames",
-      );
-      reliefAdded = true;
+  function syncCamera() {
+    const raised = map.getPitch() > 2;
+    if (raised === reliefActive) return;
+    reliefActive = raised;
+    onCamera(raised, false);
+    if (raised && !relief && !loadingRelief) {
+      loadingRelief = import("./paris-9-relief.js")
+        .then(({ createRelief }) => {
+          relief = createRelief(
+            map,
+            buildings,
+            models,
+            activeSun,
+            shadowsEnabled,
+          );
+          map.addLayer(relief, "quarterNames");
+        })
+        .catch((error) => {
+          console.error(error);
+          relief = undefined;
+          aimCamera(false, 0);
+          status.textContent = "Le rendu 3D est indisponible.";
+        })
+        .finally(() => {
+          loadingRelief = undefined;
+        });
     }
-    if (reliefAdded) {
-      visibility("volumes", relief);
-      visibility("crowns", relief);
-    }
-    if (reliefActive !== relief) {
-      reliefActive = relief;
-      if (relief) {
-        map.dragRotate.enable();
-        map.touchZoomRotate.enableRotation();
-      } else {
-        map.dragRotate.disable();
-        map.touchZoomRotate.disableRotation();
-      }
-      map.easeTo({
-        pitch: relief ? 48 : 0,
-        bearing: relief ? -15 : 0,
-        duration: matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? 0
-          : 300,
-      });
-    }
+  }
+  map.on("pitch", syncCamera);
+  map.on("pitchend", () => onCamera(map.getPitch() > 2, true));
+  let lastPitch = 55;
+  function aimCamera(raised, duration = 420) {
+    const pitch = map.getPitch();
+    if (!raised && pitch > 2) lastPitch = pitch;
+    map.easeTo({
+      pitch: raised ? lastPitch : 0,
+      bearing: map.getBearing(),
+      duration: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? 0
+        : duration,
+    });
+  }
+  function setPhoto(photo) {
+    if (photo === photoActive) return;
+    photoActive = photo;
     if (photo && !photosAdded) {
       for (const [i, img] of atlas.photos.entries()) {
         const id = "photo" + i;
@@ -384,8 +357,7 @@ export async function startMap(atlas, buildings, onPick) {
       "buildingEdges",
     ])
       visibility(k, !photo);
-    visibility("buildingShade", false);
-    visibility("treeShade", false);
+
     map.setPaintProperty("mask", "fill-opacity", photo ? 0.34 : 0.71);
     map.setPaintProperty(
       "trees",
@@ -398,28 +370,61 @@ export async function startMap(atlas, buildings, onPick) {
       photo ? "#135e43" : "#e7f4df",
     );
     treeVisible();
-    status.textContent = "";
-    if (!shade) return;
-    status.textContent = "Calcul de la vue d’ombre…";
+  }
+  async function setShadows(hour, enabled) {
+    if (wantedHour === hour && shadowsEnabled === enabled) return;
+    const version = ++revision;
+    wantedHour = hour;
+    shadowsEnabled = enabled;
+    const sun = summerSun(hour);
+    if (!enabled) {
+      visibility("buildingShade", false);
+      visibility("treeShade", false);
+      activeSun = sun;
+      relief?.setSun(sun, false);
+      status.textContent = "";
+      return;
+    }
+    status.textContent = "Mise à jour des ombres…";
     try {
-      const shadow = await readLayer("shadow-" + hour + ".json.gz");
+      if (!hourlyBuildings.has(hour)) {
+        const loading = readLayer("shadow-" + hour + ".json.gz").catch(
+          (error) => {
+            hourlyBuildings.delete(hour);
+            throw error;
+          },
+        );
+        hourlyBuildings.set(hour, loading);
+      }
+      const shadow = await hourlyBuildings.get(hour);
       if (version !== revision) return;
-      sourceData("buildingShade", shadow);
-      sourceData("treeShade", treeShadows(atlas.trees, hour));
+      const surfaces = projectedTreeShadows(models, sun);
+      await Promise.all([
+        sourceData("buildingShade", shadow),
+        sourceData("treeShade", surfaces),
+      ]);
+      if (version !== revision) return;
+      activeSun = sun;
+      relief?.setSun(sun, true);
       visibility("buildingShade", true);
       visibility("treeShade", true);
       status.textContent = "";
-    } catch {
-      if (version === revision)
-        status.textContent = "L’ombre de cette heure est indisponible.";
+    } catch (error) {
+      if (version !== revision) return;
+      console.error(error);
+      wantedHour = undefined;
+      visibility("buildingShade", false);
+      visibility("treeShade", false);
+      activeSun = sun;
+      relief?.setSun(sun, false);
+      status.textContent = "L’ombre de cette heure est indisponible.";
     }
   }
   function hitAt(point) {
-    if (reliefActive) {
-      const tree = map.queryRenderedFeatures(point, {
-        layers: ["crowns", "volumes"],
-      })[0];
-      if (tree?.layer.id === "crowns") return ["trees", tree.properties.id];
+    if (reliefActive && relief) {
+      const hit = relief.pick(point);
+      if (hit?.id) return ["trees", hit.id];
+      if (hit?.building) return null;
     }
     const hit = map.queryRenderedFeatures(
       [
@@ -454,5 +459,5 @@ export async function startMap(atlas, buildings, onPick) {
   new ResizeObserver(() => map.resize()).observe(map.getContainer());
   locate(null, null, 0);
   status.textContent = "";
-  return { locate, setMode };
+  return { locate, aimCamera, setShadows, setPhoto };
 }

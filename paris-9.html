@@ -30,8 +30,8 @@
         <section id="overview">
           <h1>Les arbres du 9<sup>e</sup></h1>
           <p class="intro">
-            De la rue au square, explorez les plantations et l’ombre au fil de
-            la journée.
+            De la rue au square, explorez les arbres inventoriés par la Ville et
+            leur ombre au fil de la journée.
           </p>
           <div class="numbers" id="numbers" aria-live="polite">
             Chargement de l’inventaire…
@@ -70,19 +70,16 @@
       </aside>
       <section class="map-wrap" aria-label="Carte du 9e arrondissement">
         <div id="map"></div>
-        <div class="modebar" role="group" aria-label="Vue de la carte">
-          <button data-mode="plan" aria-pressed="true">
-            <span class="mode-icon plan-icon" aria-hidden="true"></span
-            >Plantations
+        <div class="modebar" role="group" aria-label="Caméra et fond de carte">
+          <button data-camera="plan" aria-pressed="true">2D</button>
+          <button
+            data-camera="relief"
+            aria-pressed="false"
+            title="Incliner la carte. Clic droit et glisser pour orienter la caméra."
+          >
+            3D
           </button>
-          <button data-mode="relief" aria-pressed="false">3D</button>
-          <button data-mode="ombre" aria-pressed="false">
-            <span class="mode-icon shade-icon" aria-hidden="true"></span>Ombres
-          </button>
-          <button data-mode="photo" aria-pressed="false">
-            <span class="mode-icon photo-icon" aria-hidden="true"></span>Photo
-            aérienne
-          </button>
+          <button id="photo" aria-pressed="false">Photo aérienne</button>
         </div>
         <div id="map-status" role="status">Ouverture du plan…</div>
         <button
@@ -93,12 +90,20 @@
         >
           ⌖
         </button>
-        <div class="map-bottom">
-          <div id="time" hidden>
-            <label for="hour"
-              >Ombres du 25 juin 2026
-              <output id="hour-output" for="hour">16 h</output></label
+        <div id="time" role="group" aria-label="Ombres au fil de la journée">
+          <div class="time-head">
+            <label for="hour">25 juin 2026</label
+            ><output id="hour-output" for="hour">16 h</output>
+          </div>
+          <div class="time-track">
+            <button
+              type="button"
+              id="play"
+              aria-label="Lire la journée"
+              title="Lire la journée"
             >
+              ▶
+            </button>
             <input
               id="hour"
               type="range"
@@ -108,11 +113,21 @@
               step="1"
               aria-label="Heure de Paris"
             />
-            <div class="scale-hours"><span>7 h</span><span>21 h</span></div>
           </div>
+          <div class="scale-hours"><span>7 h</span><span>21 h</span></div>
+        </div>
+        <div class="map-bottom">
           <details id="legend">
             <summary>Légende</summary>
             <div id="legend-items"></div>
+            <label class="tree-toggle"
+              ><input type="checkbox" id="show-shadows" checked /> Ombres
+              simulées</label
+            >
+            <label class="tree-toggle"
+              ><input type="checkbox" id="show-cover" /> Couvert végétal 2021 ·
+              Apur</label
+            >
             <label class="tree-toggle"
               ><input type="checkbox" id="show-trees" checked /> Points des
               arbres</label
@@ -128,7 +143,7 @@
           Explorer le 9<sup>e</sup> ↑
         </button>
         <small class="credit"
-          >Ville de Paris · IGN ·
+          >Ville de Paris · IGN · Apur ·
           <a
             href="https://www.openstreetmap.org/copyright"
             target="_blank"
@@ -146,6 +161,7 @@
         </form>
       </div>
       <p id="source-date"></p>
+      <p id="coverage"></p>
       <h3>Arbres et implantation</h3>
       <p>
         Le décompte retient les points « Arbre » situés dans les limites des
@@ -178,12 +194,28 @@
         à 180 m.
       </p>
       <p>
-        Pour les arbres, une couronne sphérique en feuilles est estimée à partir
-        de la hauteur déclarée. Son rayon vaut 30 % de la hauteur, borné entre
-        1,5 et 6 m et limité à la moitié de la hauteur. La vue 3D reprend cette
-        couronne et la hauteur déclarée. Sa projection au sol dépend de l’heure.
-        La largeur réelle, la taille récente et la densité du feuillage restent
-        inconnues.
+        La hauteur municipale fixe le sommet de chaque arbre. La circonférence
+        fixe le diamètre du tronc. La couronne est un ellipsoïde centré sur le
+        tronc. Pour les arbres rapprochés d’une tache de végétation isolée dans
+        le raster Apur/IGN de 2021, ses deux largeurs et son orientation sont
+        estimées à partir de cette tache. Les autres couronnes utilisent un
+        rayon de 30 % de la hauteur, borné entre 1,5 et 6 m et à la moitié de la
+        hauteur de l’arbre. Cette même règle fixe la demi-hauteur de toutes les
+        couronnes. Les dimensions et leur origine figurent sur chaque fiche.
+      </p>
+      <p>
+        Les ombres du tronc et de la couronne suivent le soleil en heure de
+        Paris. En 3D, ces volumes et les bâtiments peuvent aussi projeter de
+        l’ombre sur les façades. Le modèle suppose un sol horizontal et des
+        couronnes opaques en feuilles. La taille récente, les trouées du
+        feuillage, les nuages, les balcons, les stores et le relief local
+        peuvent modifier l’ombre observée.
+      </p>
+      <p>
+        La couche « Couvert végétal 2021 » montre les zones où l’Apur a détecté
+        au moins trois mètres de végétation, y compris dans les cours privées.
+        Une tache peut réunir plusieurs arbres. Elle ne crée aucune fiche
+        d’arbre supplémentaire.
       </p>
       <p>
         La photographie aérienne IGN est du millésime 2024. Des plantations ou
@@ -191,6 +223,15 @@
       </p>
       <h3>Données ouvertes</h3>
       <ul id="source-links">
+        <li>
+          <a
+            href="https://www.apur.org/fr/open-data-cartes/open-data/hauteur-vegetation-metropole-grand-paris-donnees-raster"
+            target="_blank"
+            rel="noopener"
+            >Hauteur de végétation 2021 · Apur et IGN</a
+          >
+          · ODbL
+        </li>
         <li>
           <a
             href="https://mairie09.paris.fr/pages/ou-se-rafraichir-dans-les-espaces-verts-du-9e-35799"
