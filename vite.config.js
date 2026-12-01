@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import { renderPresentation } from "./scripts/presentation-figures.mjs";
 
-const pages = { "/paris-9": "/paris-9.html", "/dataviz": "/recit.html", "/presentation": "/presentation.html" };
+const pages = { "/cadet": "/cadet.html", "/paris-9": "/paris-9.html", "/dataviz": "/recit.html", "/presentation": "/presentation.html" };
 
 function servePages(server) {
   server.middlewares.use((req, res, next) => {
@@ -23,7 +23,7 @@ export default defineConfig({
   base: "./",
   build: {
     target: "esnext",
-    rollupOptions: { input: { carte: "index.html", quartier: "paris-9.html", dataviz: "recit.html", presentation: "presentation.html" } },
+    rollupOptions: { input: { cadet: "cadet.html", carte: "index.html", quartier: "paris-9.html", dataviz: "recit.html", presentation: "presentation.html" } },
   },
   plugins: [{
     name: "canopee-pages",

@@ -8,7 +8,8 @@ function neighbourhoodMesh(buildings, xy) {
     positions.push(...a, ...b, ...c);
   }
   for (const f of buildings.features) {
-    const h = f.properties.h;
+    const h = f.properties.h,
+      bottom = f.properties.base ?? 0;
     if (!(h > 0)) continue;
     const polygons =
       f.geometry.type === "Polygon"
@@ -22,13 +23,18 @@ function neighbourhoodMesh(buildings, xy) {
       });
       const roof = T.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
       const vertices = rings.flat().map(({ x, y }) => [x, y, h]);
-      for (const [a, b, c] of roof)
+      for (const [a, b, c] of roof) {
         triangle(vertices[a], vertices[b], vertices[c]);
+        if (bottom > 0)
+          triangle(
+            ...[c, b, a].map((i) => [vertices[i][0], vertices[i][1], bottom]),
+          );
+      }
       for (const ring of rings)
         for (const [i, a] of ring.entries()) {
           const b = ring[(i + 1) % ring.length];
-          triangle([a.x, a.y, 0], [b.x, b.y, 0], [b.x, b.y, h]);
-          triangle([a.x, a.y, 0], [b.x, b.y, h], [a.x, a.y, h]);
+          triangle([a.x, a.y, bottom], [b.x, b.y, bottom], [b.x, b.y, h]);
+          triangle([a.x, a.y, bottom], [b.x, b.y, h], [a.x, a.y, h]);
         }
     }
   }
@@ -41,7 +47,14 @@ function neighbourhoodMesh(buildings, xy) {
   );
 }
 
-export function createRelief(map, buildings, models, sun, shadows) {
+export function createRelief(
+  map,
+  buildings,
+  models,
+  sun,
+  shadows,
+  groundBounds,
+) {
   const frame = MercatorCoordinate.fromLngLat([2.338, 48.877]);
   const unit = frame.meterInMercatorCoordinateUnits();
   function xy(ll) {
@@ -54,10 +67,11 @@ export function createRelief(map, buildings, models, sun, shadows) {
   const camera = new T.Camera(),
     scene = new T.Scene();
   const buildingMesh = neighbourhoodMesh(buildings, xy);
+  const leafy = models.filter((m) => !m.bare);
   const crowns = new T.InstancedMesh(
     new T.SphereGeometry(1, 24, 16),
     new T.MeshLambertMaterial({ color: 0x58996c, side: T.DoubleSide }),
-    models.length,
+    leafy.length,
   );
   const stems = new T.InstancedMesh(
     new T.CylinderGeometry(1, 1, 1, 12).rotateX(Math.PI / 2),
@@ -65,13 +79,17 @@ export function createRelief(map, buildings, models, sun, shadows) {
     models.length,
   );
   const obj = new T.Object3D();
-  for (const [i, m] of models.entries()) {
+  for (const [i, m] of leafy.entries()) {
     const [x, y] = xy([m.lon, m.lat]);
     obj.position.set(x, y, m.z);
     obj.rotation.set(0, 0, m.angle);
     obj.scale.set(m.rx, m.ry, m.rz);
     obj.updateMatrix();
     crowns.setMatrixAt(i, obj.matrix);
+  }
+  for (const [i, m] of models.entries()) {
+    const [x, y] = xy([m.lon, m.lat]);
+    obj.rotation.set(0, 0, 0);
     obj.position.set(x, y, m.z / 2);
     obj.scale.set(m.trunkRadius, m.trunkRadius, m.z);
     obj.updateMatrix();
@@ -82,6 +100,27 @@ export function createRelief(map, buildings, models, sun, shadows) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
+  }
+  let ground;
+  if (groundBounds) {
+    const [w, s, e, n] = groundBounds;
+    const [x1, y1] = xy([w, s]),
+      [x2, y2] = xy([e, n]);
+    ground = new T.Mesh(
+      new T.PlaneGeometry(x2 - x1, y2 - y1),
+      new T.ShadowMaterial({
+        opacity: 0.48,
+        color: 0x25445c,
+        side: T.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    ground.position.set((x1 + x2) / 2, (y1 + y2) / 2, 0.025);
+    ground.receiveShadow = true;
+    scene.add(ground);
   }
   const light = new T.DirectionalLight(0xfff4db, 2.1);
   scene.add(new T.AmbientLight(0xd7e3ee, 1.15), light, light.target);
@@ -120,7 +159,8 @@ export function createRelief(map, buildings, models, sun, shadows) {
       y + 3500 * Math.cos(altitude) * Math.cos(azimuth),
       3500 * Math.sin(altitude),
     );
-    light.castShadow = shadows;
+    light.intensity = altitude > 0 ? 2.1 : 0;
+    light.castShadow = shadows && altitude > 0;
     if (renderer) renderer.shadowMap.needsUpdate = true;
     map.triggerRepaint();
   }
@@ -144,7 +184,7 @@ export function createRelief(map, buildings, models, sun, shadows) {
       map.on("moveend", updateLighting);
     },
     render(gl, options) {
-      if (map.getPitch() <= 2) return;
+      if (!ground && map.getPitch() <= 2) return;
       camera.projectionMatrix
         .fromArray(options.defaultProjectionData.mainMatrix)
         .multiply(modelMatrix);
@@ -173,6 +213,20 @@ export function createRelief(map, buildings, models, sun, shadows) {
       shadows = enabled;
       updateLighting();
     },
+    sunlightAt(coords) {
+      if (sun.altitude <= 0) return "nuit";
+      const [x, y] = xy(coords);
+      raycaster.set(
+        new T.Vector3(x, y, 0.1),
+        new T.Vector3(
+          Math.cos(sun.altitude) * Math.sin(sun.azimuth),
+          Math.cos(sun.altitude) * Math.cos(sun.azimuth),
+          Math.sin(sun.altitude),
+        ),
+      );
+      const hit = raycaster.intersectObjects(meshes, false)[0];
+      return !hit ? "soleil" : hit.object === buildingMesh ? "bâti" : "arbre";
+    },
     pick(point) {
       if (!ready) return null;
       const canvas = map.getCanvas(),
@@ -189,7 +243,7 @@ export function createRelief(map, buildings, models, sun, shadows) {
       if (!hit) return null;
       return hit.object === buildingMesh
         ? { building: true }
-        : { id: models[hit.instanceId].id };
+        : { id: (hit.object === crowns ? leafy : models)[hit.instanceId].id };
     },
     onRemove() {
       map.off("moveend", updateLighting);
@@ -198,6 +252,8 @@ export function createRelief(map, buildings, models, sun, shadows) {
         mesh.material.dispose();
         mesh.dispose?.();
       }
+      ground?.geometry.dispose();
+      ground?.material.dispose();
       light.shadow.map?.dispose();
       renderer.dispose();
     },

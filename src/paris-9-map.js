@@ -51,8 +51,9 @@ const labels = (id, source, minzoom, maxzoom, size, color) => ({
     "text-halo-width": 1.8,
   },
 });
-export async function readLayer(file) {
-  const response = await fetch(directory + file);
+export const readLayer = (file) => readGzipJson(directory + file);
+export async function readGzipJson(url) {
+  const response = await fetch(url);
   if (!response.ok) throw new Error("Données locales indisponibles");
   if (response.headers.get("content-encoding")?.includes("gzip"))
     return response.json();
