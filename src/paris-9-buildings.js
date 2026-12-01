@@ -183,7 +183,15 @@ export function districtWalls(data, directory, map) {
   );
 }
 
-async function roofGeometry(url, bounds, xy, signal, ranges, materials) {
+async function roofGeometry(
+  url,
+  bounds,
+  xy,
+  signal,
+  ranges,
+  materials,
+  bearings,
+) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("Maillage de toiture indisponible");
   const content = response.headers.get("content-encoding")?.includes("gzip")
@@ -211,70 +219,143 @@ async function roofGeometry(url, bounds, xy, signal, ranges, materials) {
       1,
     ),
   );
-  const finish = new Uint8Array(n),
+  const surface = new Float32Array(2 * n),
     index = geometry.index.array;
   let start = 0;
   for (const [end, owner] of ranges) {
-    if (materials[owner])
-      for (let i = 3 * start; i < 3 * end; i++) finish[index[i]] = 1;
+    const finish = { T: 1, M: 2, V: 3 }[materials[owner]] ?? 0;
+    for (let i = 3 * start; i < 3 * end; i++) {
+      const k = 2 * index[i];
+      surface[k] = finish;
+      surface[k + 1] = bearings[owner];
+    }
     start = end;
   }
-  geometry.setAttribute("surveyedFinish", new T.BufferAttribute(finish, 1));
+  geometry.setAttribute("roofSurface", new T.BufferAttribute(surface, 2));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
 }
 
-function roofMaterial() {
-  const material = new T.MeshLambertMaterial({
+function roofMaterial(grain) {
+  const material = new T.MeshPhongMaterial({
     color: 0xbcbcc0,
     side: T.DoubleSide,
+    shininess: 14,
+    specular: 0x292d30,
   });
-  // On steep pitches the near-nadir photograph has little useful resolution.
-  // Keep the aerial colour and supply a scale-correct sheet-metal finish there.
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.roofGrain = { value: grain };
+    const varyings = "varying vec3 roofPoint; varying vec2 vRoofSurface;";
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute float surveyedFinish; varying float keepFinish; varying vec3 roofPoint;",
+        "#include <common>\nattribute vec2 roofSurface; " + varyings,
       )
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nroofPoint = position; keepFinish = surveyedFinish;",
+        "#include <begin_vertex>\nroofPoint=position;vRoofSurface=roofSurface;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying float keepFinish; varying vec3 roofPoint;",
+        "#include <common>\nuniform sampler2D roofGrain; " + varyings,
       )
       .replace(
         "#include <map_fragment>",
         `
         #include <map_fragment>
+        float roofBump=0.;
         #ifdef USE_MAP
-          vec3 n = normalize(cross(dFdx(roofPoint), dFdy(roofPoint)));
+          vec3 n=normalize(cross(dFdx(roofPoint),dFdy(roofPoint)));
           if(n.z<0.) n=-n;
+          vec2 eave=vec2(cos(vRoofSurface.y),sin(vRoofSurface.y));
+          vec2 side=vec2(-eave.y,eave.x);
+          if(abs(dot(n.xy,eave))>abs(dot(n.xy,side))) { vec2 old=eave; eave=side;side=-old; }
+          float gradient=dot(n.xy,side);
+          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint.xy,side)*n.z-roofPoint.z*gradient);
+          vec3 grain=texture2D(roofGrain,metres/3.).rgb-.5;
+          float y=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
           float chroma=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
-          float steep = (1.-smoothstep(.42,.8,n.z))*(1.-keepFinish)*(1.-smoothstep(.05,.16,chroma));
-          float angle = floor(atan(n.y,n.x)*12./3.14159265+.5)*3.14159265/12.;
-          float sheet = dot(roofPoint.xy,vec2(-sin(angle),cos(angle)))/.62;
-          float edge = min(fract(sheet),1.-fract(sheet));
-          float aa = max(.008,fwidth(sheet));
-          float rib = (1.-smoothstep(.006,.019+aa,edge))*(1.-smoothstep(.18,.75,aa));
-          vec3 metal = vec3(.32,.33,.34) * (.89+.11*clamp(dot(diffuseColor.rgb,vec3(.3,.59,.11))*3.,0.,1.));
-          diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb,metal,.72)*(1.-rib*.32),steep);
+          float clay=vRoofSurface.x==1. ? 1. : (vRoofSurface.x==0. ? smoothstep(.05,.17,diffuseColor.r-diffuseColor.b) : 0.);
+          float steepFace=1.-smoothstep(.48,.91,n.z);
+          float slate=(1.-clay)*steepFace*(1.-smoothstep(.40,.64,y));
+          float metal=vRoofSurface.x==0. ? (1.-clay)*(1.-slate)*(1.-smoothstep(.085,.20,chroma)):0.;
+          float pitch=smoothstep(.04,.28,n.z);
+          float detail=pitch*(vRoofSurface.x==3. ? 0. : 1.);
+          float sheet=metres.x/.57,aa=max(fwidth(sheet),.006),edge=abs(fract(sheet+.5)-.5);
+          float raised=(1.-smoothstep(.012,.029+aa,edge))*(1.-smoothstep(.12,.75,aa));
+          float closeUp=1.-smoothstep(.12,.52,max(length(dFdx(metres)),length(dFdy(metres))));
+          float steep=1.-smoothstep(.40,.92,n.z);
+          float detailWeight=closeUp*detail;
+          // Keep the aerial footprint of skylights, vegetation and chimneys. On a
+          // steep face a few orthophoto pixels can span a whole storey.
+          float localMean=dot(textureLod(map,vMapUv,2.4).rgb,vec3(.2126,.7152,.0722));
+          float edges=clamp(y-localMean,-.11,.16);
+          vec3 slateColor=mix(vec3(.105,.128,.153),vec3(.19,.21,.23),smoothstep(.045,.28,localMean))+edges*.54;
+          vec3 zincColor=mix(vec3(.255,.277,.294),vec3(.385,.402,.410),smoothstep(.075,.52,localMean))+edges*.71;
+          diffuseColor.rgb=mix(diffuseColor.rgb,slateColor,detailWeight*slate*(.55+.33*steep));
+          diffuseColor.rgb=mix(diffuseColor.rgb,zincColor,detailWeight*metal*(.60+.23*steep));
+          float glint=1.-smoothstep(.012,.029+aa,abs(fract(sheet+.47)-.5));
+          float course=metres.y/2.5+.5*mod(floor(sheet),2.);
+          float lap=(1.-smoothstep(.002,.009+fwidth(course),abs(fract(course+.5)-.5)))*(1.-smoothstep(.03,.25,fwidth(course)));
+          float grainValue=clay*grain.g*1.05+slate*grain.r*1.25+metal*grain.b*.56;
+          diffuseColor.rgb*=1.+detailWeight*(grainValue+metal*(.22*glint-.46*raised-.16*lap));
+          roofBump=detailWeight*(.055*slate*grain.r+.060*clay*grain.g+.026*metal*raised);
         #endif
+      `,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        `
+        #include <normal_fragment_maps>
+        vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
+        vec3 faceNormal=normalize(cross(sx,sy));
+        normal=normalize(mix(normal,faceNormal*sign(dot(faceNormal,normal)),.24));
+        vec3 s=cross(sy,normal),t=cross(normal,sx);
+        float det=dot(sx,s);
+        if(abs(det)>1e-8) normal=normalize(abs(det)*normal-sign(det)*(dFdx(roofBump)*s+dFdy(roofBump)*t));
       `,
       );
   };
   return material;
 }
 
-export function districtRoofs(xy, roofs, directory, map, repaint) {
+function roofBearing(feature, xy) {
+  const polygon =
+    feature.geometry.type === "Polygon"
+      ? feature.geometry.coordinates
+      : feature.geometry.coordinates[0];
+  const ring = polygon[0];
+  let max = 0,
+    angle = 0,
+    previous = xy(ring[0]);
+  for (const coord of ring.slice(1)) {
+    const current = xy(coord),
+      dx = current[0] - previous[0],
+      dy = current[1] - previous[1],
+      length = dx * dx + dy * dy;
+    if (length > max) {
+      max = length;
+      angle = Math.atan2(dy, dx);
+    }
+    previous = current;
+  }
+  return angle;
+}
+
+export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
   const measured = new Set(roofs.measured);
   const loader = new T.TextureLoader();
+  const grain = loader.load(directory + "roof-grain.webp", () =>
+    map.triggerRepaint(),
+  );
+  grain.wrapS = grain.wrapT = T.RepeatWrapping;
+  grain.anisotropy = 8;
+  const bearings = volumes.features.map((f) => roofBearing(f, xy));
+  let references = roofs.groups.length;
   return roofs.groups.map(({ name, bounds, triangleEnds }) => {
-    const material = roofMaterial();
+    const material = roofMaterial(grain);
     const mesh = new T.Mesh(new T.BufferGeometry(), material);
     mesh.castShadow = mesh.receiveShadow = mesh.userData.isRoof = true;
     mesh.userData.roofAt = (triangle, height) => {
@@ -319,6 +400,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint) {
           request.signal,
           triangleEnds,
           roofs.materials,
+          bearings,
         )
           .then((geometry) => {
             if (disposed || request.signal.aborted) {
@@ -364,6 +446,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint) {
     mesh.userData.updateTexture = update;
     mesh.userData.releaseTextures = () => {
       disposed = true;
+      if (--references === 0) grain.dispose();
       pending?.abort();
       map.off("moveend", update);
       material.map?.dispose();

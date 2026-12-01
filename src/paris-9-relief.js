@@ -47,27 +47,7 @@ function neighbourhoodMesh(buildings, xy) {
   );
 }
 
-export function createRelief(
-  map,
-  buildings,
-  models,
-  sun,
-  shadows,
-  groundBounds,
-  detail,
-) {
-  const frame = MercatorCoordinate.fromLngLat([2.338, 48.877]);
-  const unit = frame.meterInMercatorCoordinateUnits();
-  function xy(ll) {
-    const p = MercatorCoordinate.fromLngLat(ll);
-    return [(p.x - frame.x) / unit, (frame.y - p.y) / unit];
-  }
-  const modelMatrix = new T.Matrix4()
-    .makeScale(unit, -unit, unit)
-    .setPosition(frame.x, frame.y, 0);
-  const camera = new T.Camera(),
-    scene = new T.Scene();
-  const buildingMesh = neighbourhoodMesh(buildings, xy);
+function simpleTreeMeshes(models, xy, detail) {
   const leafy = models.filter((m) => !m.bare && !(detail && m.local));
   const crowns = new T.InstancedMesh(
     new T.SphereGeometry(1, 24, 16),
@@ -96,19 +76,44 @@ export function createRelief(
     obj.updateMatrix();
     stems.setMatrixAt(i, obj.matrix);
   }
+  crowns.userData.instanceTree = (i) => leafy[i].id;
+  stems.userData.instanceTree = (i) => models[i].id;
+  return [crowns, stems, ...(detail?.trees?.(models, xy) ?? [])];
+}
+
+export function createRelief(
+  map,
+  buildings,
+  models,
+  sun,
+  shadows,
+  groundBounds,
+  detail,
+) {
+  const frame = MercatorCoordinate.fromLngLat([2.338, 48.877]);
+  const unit = frame.meterInMercatorCoordinateUnits();
+  function xy(ll) {
+    const p = MercatorCoordinate.fromLngLat(ll);
+    return [(p.x - frame.x) / unit, (frame.y - p.y) / unit];
+  }
+  const modelMatrix = new T.Matrix4()
+    .makeScale(unit, -unit, unit)
+    .setPosition(frame.x, frame.y, 0);
+  const camera = new T.Camera(),
+    scene = new T.Scene();
+  const buildingMesh = neighbourhoodMesh(buildings, xy);
+  let renderer;
+  const repaint = () => {
+    if (renderer) renderer.shadowMap.needsUpdate = true;
+    map.triggerRepaint();
+  };
+  const forest = detail?.forest?.(models, xy, repaint);
   const meshes = [
     buildingMesh,
-    crowns,
-    stems,
-    ...(detail?.trees?.(models, xy) ?? []),
+    ...(forest ? [forest] : simpleTreeMeshes(models, xy, detail)),
   ];
   const decor = detail?.kerbs ? [detail.kerbs(xy)] : [];
-  let renderer;
-  const photos =
-    detail?.photos?.(buildingMesh, xy, () => {
-      if (renderer) renderer.shadowMap.needsUpdate = true;
-      map.triggerRepaint();
-    }) ?? [];
+  const photos = detail?.photos?.(buildingMesh, xy, repaint) ?? [];
   for (const item of [...decor, ...photos]) scene.add(item);
   for (const photo of photos) {
     photo.visible = detail.showPhotos;
@@ -201,6 +206,7 @@ export function createRelief(
       renderer.shadowMap.autoUpdate = false;
       const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
       light.shadow.mapSize.set(resolution, resolution);
+      forest?.userData.start(renderer);
       updateLighting();
       map.on("moveend", updateLighting);
     },
@@ -255,7 +261,7 @@ export function createRelief(
       );
       const hit = raycaster.intersectObjects(
         [...meshes, ...visibleRoofs()],
-        false,
+        true,
       )[0];
       return !hit
         ? "soleil"
@@ -282,7 +288,7 @@ export function createRelief(
             mesh.userData.facadeAt ||
             (mesh.userData.isRoof && mesh.geometry.index)),
       );
-      const hit = raycaster.intersectObjects([...meshes, ...panels], false)[0];
+      const hit = raycaster.intersectObjects([...meshes, ...panels], true)[0];
       if (hit?.object.userData.roofAt)
         return {
           building: true,
@@ -304,13 +310,18 @@ export function createRelief(
         : {
             id:
               hit.object.userData.treeId ??
-              (hit.object === crowns ? leafy : models)[hit.instanceId].id,
+              hit.object.userData.instanceTree?.(hit.instanceId) ??
+              hit.object.userData.pickTree?.(hit.faceIndex),
           };
     },
     onRemove() {
       map.off("moveend", updateLighting);
       const materials = new Set();
       for (const mesh of [...meshes, ...decor, ...photos]) {
+        if (mesh.userData.release) {
+          mesh.userData.release();
+          continue;
+        }
         mesh.userData.releaseTextures?.();
         if (!materials.has(mesh.material)) {
           if (!mesh.userData.releaseTextures) mesh.material.map?.dispose();

@@ -2,6 +2,7 @@ import "@fontsource/source-sans-3/latin-400.css";
 import "@fontsource/source-sans-3/latin-600.css";
 import "@fontsource/source-sans-3/latin-700.css";
 import "./paris-9.css";
+import { treeAppearance } from "./paris-9-botany.js";
 import { treeModel } from "./paris-9-trees.js";
 import { boundsOf, readLayer, startMap } from "./paris-9-map.js";
 
@@ -105,13 +106,15 @@ function factList(entries) {
 }
 
 async function init() {
-  const [atlas, buildings, canopy, mobility, speciesGuide] = await Promise.all([
-    readLayer("atlas.json.gz"),
-    readLayer("buildings.json.gz"),
-    readLayer("canopy-2021.json.gz"),
-    readLayer("mobilites.json.gz").catch(() => null),
-    readLayer("essences.json.gz").catch(() => ({})),
-  ]);
+  const [atlas, buildings, canopy, mobility, speciesGuide, silhouettes] =
+    await Promise.all([
+      readLayer("atlas.json.gz"),
+      readLayer("buildings.json.gz"),
+      readLayer("canopy-2021.json.gz"),
+      readLayer("mobilites.json.gz").catch(() => null),
+      readLayer("essences.json.gz").catch(() => ({})),
+      readLayer("arbres/silhouettes.json.gz").catch(() => ({})),
+    ]);
   for (const f of atlas.parks)
     f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
   const byId = {},
@@ -126,7 +129,12 @@ async function init() {
       for (const id of f.properties[k]) members[k].get(id)?.push(f);
     }
   const models = atlas.trees
-    .map((f) => treeModel(f, canopy.crowns))
+    .map((f) => {
+      const m = treeModel(f, canopy.crowns);
+      return (
+        m && Object.assign(m, treeAppearance(f, speciesGuide, silhouettes))
+      );
+    })
     .filter(Boolean);
   const modelById = new Map(models.map((m) => [m.id, m]));
   const aerialCount = models.filter((m) => m.aerial).length;
@@ -415,7 +423,22 @@ async function init() {
       const m = modelById.get(id);
       if (m) {
         box.append(
-          elem("h3", "Couronne utilisée pour l’ombre", "minor-title"),
+          elem("h3", "Modèle 3D", "minor-title"),
+          elem(
+            "p",
+            [
+              m.asset
+                ? "À courte distance, modèle 3D du genre " + p.genus + "."
+                : "Ramification et feuillage illustrés selon l’essence.",
+              m.surveyed
+                ? "Enveloppe de couronne repérée au LiDAR pour la représentation simplifiée."
+                : m.profile
+                  ? "Port rapproché de couronnes locales du même genre ou de la même espèce."
+                  : "Port typique estimé.",
+            ].join(" "),
+            "source-note",
+          ),
+          elem("h3", "Dimensions de la couronne", "minor-title"),
           elem(
             "p",
             fmt(Math.round(2 * m.rx * 10) / 10) +
@@ -428,6 +451,17 @@ async function init() {
             "source-note",
           ),
         );
+      }
+      if (m?.asset) {
+        const link = elem(
+          "a",
+          "Voir le modèle de référence ↗",
+          "station-link",
+        );
+        link.href = "https://tevy.dev/models/" + m.asset;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        box.append(link);
       }
       if (Number.isFinite(p.pathMeters))
         box.append(
@@ -673,8 +707,8 @@ async function init() {
     try {
       const u = new URLSearchParams(location.search);
       if (!u.size) {
-        u.set("vue","relief");
-        u.set("facades","Faubourg-Montmartre");
+        u.set("vue", "relief");
+        u.set("facades", "Faubourg-Montmartre");
       }
       stopPlay();
       camera = u.get("vue") === "relief" ? "relief" : "plan";

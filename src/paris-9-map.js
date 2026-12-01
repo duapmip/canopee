@@ -2,6 +2,7 @@ import * as ml from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { addMobility } from "./paris-9-mobility.js";
+import { streetSurfaces, roadLayers } from "./paris-9-streets.js";
 import { projectedTreeShadows, summerSun } from "./paris-9-trees.js";
 
 ml.setWorkerUrl(worker);
@@ -238,13 +239,19 @@ export async function startMap(
       resolve();
     });
   });
+  streetSurfaces(map, directory, readLayer, () => photoActive).catch((error) =>
+    console.warn("Voirie", error),
+  );
   const mobility =
     mobilityData &&
     addMobility(map, mobilityData, () => readLayer("horaires.json.gz"));
   const visibility = (id, show) =>
     map.setLayoutProperty(id, "visibility", show ? "visible" : "none");
   const treeVisible = () =>
-    visibility("trees", document.getElementById("show-trees").checked);
+    visibility(
+      "trees",
+      !reliefActive && document.getElementById("show-trees").checked,
+    );
   document.getElementById("show-trees").addEventListener("change", treeVisible);
   document
     .getElementById("show-cover")
@@ -294,6 +301,35 @@ export async function startMap(
   const facadeSurvey = readLayer("maquette/panels.json.gz")
     .catch(() => readLayer("facades.json.gz"))
     .then((data) => {
+      for (const [id, name, east, north] of [
+        ["223427", "Platanes · avenue Trudaine", 26.5, 11.8],
+        ["212055", "Micocouliers · place Pigalle", 28.4, 6],
+        ["206903", "Marronniers · place Gustave-Toudouze", 26.5, -11.8],
+      ]) {
+        const m = models.find((t) => t.id === id);
+        if (!m) continue;
+        const aimZ = m.h * 0.48,
+          lift = 21;
+        const offset = (f) => [
+          m.lon + (east * f) / 73200,
+          m.lat + (north * f) / 111200,
+        ];
+        data.examples.push({
+          name,
+          center: [m.lon, m.lat],
+          camera: offset(1),
+          eyeHeight: aimZ + lift,
+          groundTarget: offset(-aimZ / lift),
+          setback: 0,
+        });
+      }
+      data.examples.push({
+        name: "Toits · rue de Provence",
+        camera: [2.34227, 48.87399],
+        eyeHeight: 51,
+        groundTarget: [2.34164, 48.87434],
+        setback: 0.25,
+      });
       survey = data;
       for (const view of data.examples)
         facadeMenu.add(new Option(view.name, view.name));
@@ -336,6 +372,7 @@ export async function startMap(
     if (!raised) facadeMenu.value = "";
     if (raised === reliefActive) return;
     reliefActive = raised;
+    treeVisible();
     syncShadowLayers();
     onCamera(raised, false);
     if (raised && !relief && !loadingRelief) {
@@ -344,6 +381,8 @@ export async function startMap(
         import("./street-facades.js"),
         facadeSurvey,
         import("./paris-9-buildings.js"),
+        import("./cadet-models.js"),
+        import("./paris-9-forest.js"),
         Promise.all([
           readLayer("maquette/walls.json.gz"),
           fetch(directory + "maquette/roofs.json").then((response) => {
@@ -356,64 +395,88 @@ export async function startMap(
           return null;
         }),
       ])
-        .then(([{ createRelief }, facade, pilot, architecture, district]) => {
-          facadeRecord = facade.facadeRecord;
-          facadeToggle.disabled = !(district || pilot) || !reliefActive;
-          if (district) {
-            const walls = district[0];
-            survey = {
-              ...pilot,
-              sources: { ...pilot?.sources, ...walls.sources },
+        .then(
+          ([
+            { createRelief },
+            facade,
+            pilot,
+            architecture,
+            streetModels,
+            vegetation,
+            district,
+          ]) => {
+            facadeRecord = facade.facadeRecord;
+            facadeToggle.disabled = !(district || pilot) || !reliefActive;
+            if (district) {
+              const walls = district[0];
+              survey = {
+                ...pilot,
+                sources: { ...pilot?.sources, ...walls.sources },
+              };
+              const authors = [
+                ...new Set(Object.values(survey.sources).map((s) => s.author)),
+              ].sort();
+              document.getElementById("facade-credit").textContent =
+                "Vues de rue Panoramax © " + authors.join(", ") + ".";
+            }
+            const recovered = district?.[1].recovered ?? {};
+            const volumes = {
+              ...buildings,
+              features: buildings.features.map((f, i) =>
+                recovered[i]
+                  ? { ...f, properties: { ...f.properties, h: recovered[i] } }
+                  : f,
+              ),
             };
-            const authors = [
-              ...new Set(Object.values(survey.sources).map((s) => s.author)),
-            ].sort();
-            document.getElementById("facade-credit").textContent =
-              "Vues de rue Panoramax © " + authors.join(", ") + ".";
-          }
-          const recovered = district?.[1].recovered ?? {};
-          const volumes = {
-            ...buildings,
-            features: buildings.features.map((f, i) =>
-              recovered[i]
-                ? { ...f, properties: { ...f.properties, h: recovered[i] } }
-                : f,
-            ),
-          };
-          relief = createRelief(
-            map,
-            volumes,
-            models,
-            activeSun,
-            shadowsEnabled,
-            [w - 0.004, s - 0.003, e + 0.004, n + 0.003],
-            {
-              planIsFlat: true,
-              photos: (_building, xy, repaint) => {
-                const panels = pilot
-                  ? facade.facadeMeshes(
+            relief = createRelief(
+              map,
+              volumes,
+              models,
+              activeSun,
+              shadowsEnabled,
+              [w - 0.004, s - 0.003, e + 0.004, n + 0.003],
+              {
+                planIsFlat: true,
+                forest: (models, xy, repaint) =>
+                  vegetation.districtForest(models, xy, map, repaint),
+                kerbs: (xy) =>
+                  streetModels.kerbMesh(
+                    { features: [...atlas.sidewalk, ...atlas.median] },
+                    xy,
+                  ),
+                photos: (_building, xy, repaint) => {
+                  const panels = pilot
+                    ? facade.facadeMeshes(
+                        xy,
+                        pilot,
+                        directory + (pilot.assetRoot ?? ""),
+                        map,
+                      )
+                    : [];
+                  if (!district) return panels;
+                  const [walls, roofs] = district;
+                  const path = directory + "maquette/";
+                  return [
+                    ...architecture.districtWalls(walls, path, map),
+                    ...architecture.districtRoofs(
                       xy,
-                      pilot,
-                      directory + (pilot.assetRoot ?? ""),
+                      roofs,
+                      path,
                       map,
-                    )
-                  : [];
-                if (!district) return panels;
-                const [walls, roofs] = district;
-                const path = directory + "maquette/";
-                return [
-                  ...architecture.districtWalls(walls, path, map),
-                  ...architecture.districtRoofs(xy, roofs, path, map, repaint),
-                  ...panels,
-                ];
+                      repaint,
+                      volumes,
+                    ),
+                    ...panels,
+                  ];
+                },
+                showPhotos: facadeToggle.checked,
               },
-              showPhotos: facadeToggle.checked,
-            },
-          );
-          map.addLayer(relief, "quarterNames");
-          syncShadowLayers();
-          map.moveLayer("streetNames", relief.id);
-        })
+            );
+            map.addLayer(relief, "quarterNames");
+            syncShadowLayers();
+            map.moveLayer("streetNames", relief.id);
+          },
+        )
         .catch((error) => {
           console.error(error);
           relief = undefined;
@@ -472,6 +535,7 @@ export async function startMap(
       "paths",
       "buildings",
       "buildingEdges",
+      ...roadLayers.filter((id) => map.getLayer(id)),
     ])
       visibility(k, !photo);
 

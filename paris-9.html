@@ -147,8 +147,7 @@
               Apur</label
             >
             <label class="tree-toggle"
-              ><input type="checkbox" id="show-trees" checked /> Points des
-              arbres</label
+              ><input type="checkbox" id="show-trees" checked /> Points des arbres en 2D</label
             >
           </details>
         </div>
@@ -213,7 +212,7 @@
       </p>
       <p>
         La hauteur municipale fixe le sommet de chaque arbre. La circonférence
-        fixe le diamètre du tronc. La couronne est un ellipsoïde centré sur le
+        fixe le diamètre du tronc. En plan, la couronne est un ellipsoïde centré sur le
         tronc. Pour les arbres rapprochés d’une tache de végétation isolée dans
         le raster Apur/IGN de 2021, ses deux largeurs et son orientation sont
         estimées à partir de cette tache. Les autres couronnes utilisent un
@@ -225,7 +224,7 @@
         Les ombres du tronc et de la couronne suivent le soleil en heure de
         Paris. En 3D, ces volumes et les bâtiments peuvent aussi projeter de
         l’ombre sur les façades. Le modèle suppose un sol horizontal et des
-        couronnes opaques en feuilles. La taille récente, les trouées du
+        couronnes en feuilles. La taille récente, les trouées du
         feuillage, les nuages, les balcons, les stores et le relief local
         peuvent modifier l’ombre observée.
       </p>
@@ -245,6 +244,9 @@
         nom botanique, cultivar compris, correspond au guide. Le port réel après
         élagage peut différer.
       </p>
+      <h3>Arbres et rues en 3D</h3>
+      <p>Les modèles d’arbres sont mis à l’échelle de l’inventaire municipal. Selon le genre et le zoom, le rendu utilise un arbre de référence ou une ramification illustrée. Le profil de la couronne est rapproché du relevé LiDAR de mars 2023 quand la hauteur et le voisinage le permettent. L’élagage, la saison et la transparence du feuillage restent approximatifs. <a href="https://tevy.dev/models/plane-tree">Modèles tevy · CC0</a>.</p>
+      <p>Les emprises des chaussées, des aires mixtes et des passages piétons proviennent du plan de voirie. L’orientation et l’espacement des bandes sont reconstitués. Le grain des matériaux est illustratif. <a href="https://opendata.paris.fr/explore/dataset/plan-de-voirie-passages-pietons/">Ville de Paris · ODbL</a> · <a href="https://polyhaven.com/textures">Textures Poly Haven · CC0</a>.</p>
       <h3>Façades et toitures</h3>
       <p>Les quatre vues de quartier montrent des façades reconstituées par IA à partir de plusieurs angles. D’autres murs intègrent des parties de photographies redressées. Ailleurs, les fenêtres et les matériaux sont estimés à partir des dimensions du mur, de sa période de construction lorsqu’elle est connue et des vues de rue disponibles. Touchez un mur pour consulter son origine. <span id="facade-credit"></span> <a href="https://creativecommons.org/licenses/by-sa/4.0/">Textures dérivées sous CC BY-SA 4.0</a>.</p>
       <p>Le relief des toits suit le relevé laser de mars 2023 et porte l’orthophoto IGN 2024. Les corniches, les brisis et les saillies sont simplifiés. Le modèle garde un toit plat lorsque seule la hauteur du bâtiment est exploitable. Les emprises sans hauteur fiable restent visibles en plan. <a href="https://www.data.gouv.fr/datasets/mnh-lidar-hd">IGN LiDAR HD</a> · <a href="https://carto2.apur.org/apur/rest/services/OPENDATA/EMPRISE_BATIE_PARIS/MapServer/0">Emprises bâties de l’Apur</a>.</p>

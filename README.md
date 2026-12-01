@@ -81,6 +81,8 @@ Le sélecteur « Façades 3D » ouvre un immeuble dans chacun des quatre quartie
 
 Le traitement se régénère avec `uv run scripts/prepare-paris-9-model.py /chemin/vers/cache`, après la préparation de l’atlas et des vues de façade. L’option `--stage` reprend une étape avec les mêmes sources en cache. Les élévations illustrées des quatre points de vue et l’atlas de motifs sont conservés dans les données locales.
 
+Les vues de rue et d’arbres sont réunies dans le sélecteur « Vues de quartier ». Les emprises de chaussée et de passages piétons suivent le plan de voirie de Paris. Les bandes peintes sont déduites de leur emprise. Le grain des matériaux utilise des scans Poly Haven sous CC0, orientés selon les pans de toit et superposés à la photo IGN. Les arbres utilisent des modèles tevy sous CC0 ou une ramification illustrée du genre, ajustés aux dimensions de l’inventaire. Les profils LiDAR retenus écartent les retours sur le bâti et les arbres voisins. Les trois traitements se régénèrent avec `uv run scripts/prepare-paris-9-streetscape.py /chemin/vers/cache`.
+
 ### Pilote Cadet
 
 La page `/cadet` compare l’ombre au 65 rue La Fayette sur deux photos Panoramax horodatées et dans deux modèles de bâti. Le sélecteur conserve le point et l’heure lorsqu’on passe des bâtiments de l’atlas aux volumes municipaux calibrés avec le modèle numérique de hauteur LiDAR de l’IGN. Le lien `/cadet?exemple=11h30` ouvre un cas où les deux prédictions diffèrent. On peut aussi examiner l’entrée du métro, l’arrêt du 45 et la station Vélib’. Pour régénérer l’extrait et les deux photos à partir de l’atlas local et des sources publiques, lancer `uv run scripts/prepare-cadet.py`.
