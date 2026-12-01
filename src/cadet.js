@@ -3,6 +3,9 @@ import "@fontsource/source-sans-3/latin-600.css";
 import "@fontsource/source-sans-3/latin-700.css";
 import * as ml from "maplibre-gl";
 import { readGzipJson, readLayer } from "./paris-9-map.js";
+import { detailedTrees, kerbMesh, roofPhoto } from "./cadet-models.js";
+import { mountDepartures } from "./cadet-transit.js";
+import { facadeMeshes, facadeRecord, facadeCredit } from "./street-facades.js";
 import { treeModel } from "./paris-9-trees.js";
 import { createRelief } from "./paris-9-relief.js";
 import { sunPosition } from "./sun.js";
@@ -55,10 +58,15 @@ const featureCollection = (features) => ({
 });
 
 async function init() {
-  const [site, guide] = await Promise.all([
+  const [site, guide, survey, transit, facades] = await Promise.all([
     readGzipJson("./data/cadet/site.json.gz"),
     readLayer("essences.json.gz"),
+    readGzipJson("./data/cadet/releves.json.gz"),
+    readGzipJson("./data/cadet/transports.json.gz"),
+    readGzipJson("./data/cadet/facades.json.gz"),
   ]);
+  $("facade-credit").textContent = facadeCredit(facades);
+  const localIds = new Set(site.treeIds);
   const all = site.trees
     .map((f) => {
       const model = treeModel(f, site.crowns),
@@ -67,22 +75,23 @@ async function init() {
       const latin = [p.genus, p.species, p.cultivar].filter(Boolean).join(" ");
       return {
         ...model,
-        deciduous: guide[latin]?.foliage?.toLowerCase() === "caduc",
+        genus: p.genus,
+        local: localIds.has(model.id),
+        survey: survey.crowns[model.id],
+        deciduous:
+          guide[latin]?.foliage?.toLowerCase() === "caduc" ||
+          ["Fraxinus", "Tilia"].includes(p.genus),
       };
     })
     .filter(Boolean);
-  const localIds = new Set(site.treeIds),
-    treeById = new Map(site.trees.map((f) => [f.properties.id, f.properties]));
-  const measuredCrowns = all.filter(
-    (t) => localIds.has(t.id) && t.aerial,
-  ).length;
+  const treeById = new Map(
+    site.trees.map((f) => [f.properties.id, f.properties]),
+  );
   $("crown-coverage").textContent =
-    "La hauteur des arbres et la circonférence des troncs viennent de l’inventaire. " +
-    (measuredCrowns
-      ? "La largeur de couronne de " +
-        measuredCrowns +
-        " arbres du secteur provient du relevé aérien Apur. Les autres largeurs sont estimées."
-      : "Dans ce secteur, toutes les largeurs de couronne sont estimées à partir de la hauteur des arbres.");
+    Object.keys(survey.crowns).length +
+    " des " +
+    localIds.size +
+    " arbres inventoriés dans le secteur ont une couronne reconstituée par LiDAR. Les autres utilisent un profil estimé par genre. Hauteur et circonférence viennent de l’inventaire municipal.";
   $("coverage").textContent =
     "Le secteur mesure 220 × 160 m. Il comprend " +
     site.volumeCount +
@@ -124,6 +133,18 @@ async function init() {
       sun(),
       true,
       site.contextBounds,
+      {
+        trees: detailedTrees,
+        kerbs: (xy) => kerbMesh(site.layers.sidewalk, xy),
+        photos:
+          model === "fine"
+            ? (mesh, xy, repaint) => [
+                ...roofPhoto(mesh, xy, site.contextBounds, repaint),
+                ...facadeMeshes(xy, facades, "./data/cadet/", map),
+              ]
+            : null,
+        showPhotos: $("show-photos").checked,
+      },
     );
     map.addLayer(relief, "tree-spots");
   }
@@ -144,19 +165,7 @@ async function init() {
       bâti: "Ombre du bâti",
       arbre: "Ombre d’un arbre",
     }[state];
-    let detail = "";
-    if (reference && place === "trottoir") {
-      if (obs.key === "juillet")
-        detail =
-          state === "soleil"
-            ? " La photo montre aussi le trottoir au soleil."
-            : " La photo montre du soleil sur cette portion de trottoir.";
-      else
-        detail =
-          " La lumière diffuse empêche de vérifier cette prédiction sur la photo.";
-    }
-    $("result").textContent =
-      simulation + " au point choisi · " + fmt(minute) + "." + detail;
+    $("result").textContent = simulation + " · " + fmt(minute);
   }
   function setPhoto(key) {
     obs = site.observations.find((o) => o.key === key) ?? site.observations[0];
@@ -219,6 +228,7 @@ async function init() {
     b.onclick = () => {
       if (b.dataset.model === model) return;
       model = b.dataset.model;
+      $("show-photos").disabled = model !== "fine";
       for (const btn of document.querySelectorAll("[data-model]"))
         btn.setAttribute("aria-pressed", btn === b);
       modelAndLight();
@@ -229,7 +239,12 @@ async function init() {
   const sources = Object.fromEntries(
     Object.entries({
       ...site.layers,
-      route: site.route,
+      crossings: survey.crossings,
+      route: {
+        type: "Feature",
+        properties: {},
+        geometry: transit.routes["IDFM:C02244"].geometry,
+      },
       trees: featureCollection(
         site.trees.filter((f) => localIds.has(f.properties.id)),
       ),
@@ -239,11 +254,12 @@ async function init() {
     ]),
   );
   const fills = Object.entries({
-    streets: "#faf8ed",
-    sidewalk: "#d5e0df",
-    median: "#e6c393",
-    parks: "#c1d9af",
+    streets: "#858783",
+    sidewalk: "#d4cfc1",
+    median: "#c5bca7",
+    parks: "#a7bd96",
     entrance: "#518996",
+    crossings: "#f7f4df",
   }).map(([id, col]) => ({
     id,
     source: id,
@@ -272,16 +288,16 @@ async function init() {
         type: "line",
         paint: { "line-color": "#873643", "line-width": 2.2 },
       },
-      {
-        id: "route",
+      ...[
+        ["route-casing", "#fffaf0", 9],
+        ["route", transit.routes["IDFM:C02244"].color, 5],
+      ].map(([id, color, width]) => ({
+        id,
         source: "route",
         type: "line",
-        paint: {
-          "line-color": "#9d4552",
-          "line-width": 2,
-          "line-dasharray": [4, 2],
-        },
-      },
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": color, "line-width": width },
+      })),
       {
         id: "tree-spots",
         source: "trees",
@@ -301,7 +317,7 @@ async function init() {
     style,
     center: [2.34355, 48.87593],
     zoom: 18.1,
-    pitch: 48,
+    pitch: 64,
     bearing: 64,
     maxPitch: 70,
     minZoom: 16.5,
@@ -321,11 +337,12 @@ async function init() {
     new ml.ScaleControl({ unit: "metric", maxWidth: 70 }),
     "bottom-left",
   );
+  const originalBus = site.places.bus;
   const home = () =>
     map.fitBounds(
       [
-        site.places.bus[0] - 0.00034,
-        site.places.bus[1] - 0.00022,
+        originalBus[0] - 0.00034,
+        originalBus[1] - 0.00022,
         site.places.metro[0] + 0.00034,
         site.places.metro[1] + 0.00022,
       ],
@@ -338,6 +355,26 @@ async function init() {
       },
     );
   $("recenter").onclick = home;
+  $("go-trees").onclick = () => {
+    const tree = all.find((t) => t.local && t.survey);
+    if (tree)
+      map.easeTo({
+        center: [tree.lon, tree.lat],
+        pitch: 31,
+        bearing: 12,
+        zoom: 19.45,
+        duration: 450,
+      });
+  };
+  $("show-photos").onchange = () => relief?.setPhotos($("show-photos").checked);
+  let selectedLine;
+  function routeVisibility() {
+    const visible =
+      $("show-route").checked && transit.routes[selectedLine]?.geometry;
+    for (const id of ["route", "route-casing"])
+      map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+  }
+  $("show-route").onchange = routeVisibility;
   for (const b of document.querySelectorAll("[data-pitch]"))
     b.onclick = () =>
       map.easeTo({ pitch: Number(b.dataset.pitch), duration: 250 });
@@ -386,6 +423,59 @@ async function init() {
         .addTo(map);
       markers.set(id, marker);
     }
+    mountDepartures(transit, (line, platform, visit, live) => {
+      const r = transit.routes[line],
+        isMetro = r.mode === "metro";
+      if (selectedLine !== line) {
+        const prev = selectedLine;
+        selectedLine = line;
+        map
+          .getSource("route")
+          .setData(
+            r.geometry
+              ? { type: "Feature", properties: {}, geometry: r.geometry }
+              : featureCollection([]),
+          );
+        map.setPaintProperty("route", "line-color", r.color);
+        $("show-route").disabled = !r.geometry;
+        routeVisibility();
+        $("station-link").hidden = !isMetro;
+        if (prev)
+          map.easeTo({
+            center: isMetro
+              ? site.places.metro
+              : transit.platforms[platform].xy,
+            duration: 300,
+          });
+      }
+      const bus = markers.get("bus"),
+        metro = markers.get("metro");
+      bus.getElement().hidden = isMetro;
+      const active = isMetro ? metro : bus,
+        other = isMetro ? bus : metro;
+      other.getElement().classList.remove("route-stop");
+      if (!isMetro) {
+        site.places.bus = transit.platforms[platform].xy;
+        bus.setLngLat(site.places.bus);
+        metro.getElement().textContent = labels.metro;
+      }
+      const busChoice = $("place").querySelector('[value="bus"]');
+      busChoice.disabled = isMetro;
+      if (isMetro && place === "bus") selectPlace("metro", false);
+      if (!isMetro) busChoice.textContent = "Arrêt Cadet · bus " + r.label;
+      const mins = visit
+        ? Math.max(0, Math.ceil((visit.when - Date.now()) / 60000))
+        : null;
+      const lbl =
+        (isMetro ? "M" : "Bus ") +
+        r.label +
+        (mins === null ? "" : " · " + mins + " min" + (live ? "" : " prévu"));
+      const node = active.getElement();
+      node.classList.add("route-stop");
+      node.textContent = lbl;
+      node.title = node.ariaLabel = lbl;
+      annotate();
+    });
     selectPlace(place, false);
     $("status").textContent = "";
   });
@@ -393,6 +483,13 @@ async function init() {
   map.on("click", (event) => {
     if (!relief) return;
     const hit = relief.pick(event.point);
+    if (hit?.facade) {
+      popup
+        .setLngLat(event.lngLat)
+        .setDOMContent(facadeRecord(hit.facade, facades))
+        .addTo(map);
+      return;
+    }
     const tree = hit?.id && treeById.get(hit.id);
     if (tree) {
       const box = document.createElement("div"),
@@ -401,7 +498,15 @@ async function init() {
         a = document.createElement("a");
       title.textContent = tree.name || tree.genus;
       d.textContent =
-        tree.h + " m · tronc de " + tree.trunk + " cm de circonférence";
+        [tree.genus, tree.species].filter(Boolean).join(" ") +
+        " · " +
+        tree.h +
+        " m · tronc " +
+        tree.trunk +
+        " cm de circonférence · " +
+        (survey.crowns[tree.id]
+          ? "couronne relevée au LiDAR"
+          : "couronne estimée");
       a.textContent = "Fiche de l’arbre ↗";
       a.href = "./paris-9?arbre=" + tree.id + "&vue=relief";
       box.append(title, d, a);

@@ -3,7 +3,26 @@
   "outputDirectory": "dist",
   "trailingSlash": false,
   "rewrites": [
-    { "source": "/dataviz", "destination": "/recit.html" },
-    { "source": "/presentation", "destination": "/presentation.html" }
-  ]
+    {
+      "source": "/paris-9",
+      "destination": "/paris-9.html"
+    },
+    {
+      "source": "/cadet",
+      "destination": "/cadet.html"
+    },
+    {
+      "source": "/dataviz",
+      "destination": "/recit.html"
+    },
+    {
+      "source": "/presentation",
+      "destination": "/presentation.html"
+    }
+  ],
+  "functions": {
+    "api/cadet/passages.js": {
+      "includeFiles": "public/data/paris-9/horaires.json.gz"
+    }
+  }
 }

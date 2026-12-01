@@ -271,6 +271,9 @@ async function init() {
     const url = new URL(location.href);
     for (const key of Object.values(keys)) url.searchParams.delete(key);
     if (selection) url.searchParams.set(keys[selection.kind], selection.id);
+    const facade = $("facade-example").value;
+    if (facade && camera !== "plan") url.searchParams.set("facades", facade);
+    else url.searchParams.delete("facades");
     if (camera === "plan") url.searchParams.delete("vue");
     else url.searchParams.set("vue", camera);
     if (photo) url.searchParams.set("fond", "photo");
@@ -281,7 +284,8 @@ async function init() {
       ["bus", busFilter],
       ["equipements", equipmentFilter],
     ]) {
-      if (control.value) url.searchParams.set(key, control.value);
+      if (key === "bus" && !control.value) url.searchParams.set(key, "0");
+      else if (control.value) url.searchParams.set(key, control.value);
       else url.searchParams.delete(key);
     }
     if (hour !== 16) url.searchParams.set("heure", hour);
@@ -668,6 +672,10 @@ async function init() {
     restoring = true;
     try {
       const u = new URLSearchParams(location.search);
+      if (!u.size) {
+        u.set("vue","relief");
+        u.set("facades","Faubourg-Montmartre");
+      }
       stopPlay();
       camera = u.get("vue") === "relief" ? "relief" : "plan";
       photo = u.get("fond") === "photo" || u.get("vue") === "photo";
@@ -678,7 +686,7 @@ async function init() {
         ["bus", busFilter],
         ["equipements", equipmentFilter],
       ]) {
-        const value = u.get(key);
+        const value = u.get(key) ?? (key === "bus" ? "IDFM:C02244" : "");
         control.value =
           !control.disabled &&
           [...control.options].some((o) => o.value === value)
@@ -694,6 +702,8 @@ async function init() {
         open: !!k && !initial,
         duration: initial ? 0 : 250,
       });
+      if (!k && u.get("facades") && camera === "relief")
+        map?.showFacade(u.get("facades"));
       display(false);
     } finally {
       restoring = false;

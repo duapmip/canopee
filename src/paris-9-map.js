@@ -238,7 +238,9 @@ export async function startMap(
       resolve();
     });
   });
-  const mobility = mobilityData && addMobility(map, mobilityData);
+  const mobility =
+    mobilityData &&
+    addMobility(map, mobilityData, () => readLayer("horaires.json.gz"));
   const visibility = (id, show) =>
     map.setLayoutProperty(id, "visibility", show ? "visible" : "none");
   const treeVisible = () =>
@@ -275,6 +277,7 @@ export async function startMap(
     });
   };
   function locate(feature, kind, duration) {
+    if (facadeMenu.value) facadeMenu.value = "";
     map.stop();
     sourceData("selected", feature && kind !== "trees" ? feature : empty());
     sourceData("selectedTree", kind === "trees" ? feature : empty());
@@ -284,22 +287,132 @@ export async function startMap(
       duration,
     );
   }
+  const facadeMenu = document.getElementById("facade-example");
+  const facadeToggle = document.getElementById("show-facades");
+  facadeToggle.onchange = () => relief?.setPhotos(facadeToggle.checked);
+  let survey, facadeRecord;
+  const facadeSurvey = readLayer("maquette/panels.json.gz")
+    .catch(() => readLayer("facades.json.gz"))
+    .then((data) => {
+      survey = data;
+      for (const view of data.examples)
+        facadeMenu.add(new Option(view.name, view.name));
+      facadeMenu.disabled = false;
+      document.getElementById("facade-credit").textContent =
+        "Les vues de rue proviennent de Panoramax.";
+      return data;
+    })
+    .catch(() => {
+      document.getElementById("facade-credit").textContent =
+        "Photos de façade indisponibles.";
+      return null;
+    });
+  async function showFacade(name) {
+    const data = await facadeSurvey;
+    const v = data?.examples.find((v) => v.name === name);
+    if (!v) return;
+    document.body.classList.remove("panel-open");
+    document.getElementById("legend").open = false;
+    facadeMenu.value = name;
+    facadeToggle.checked = true;
+    relief?.setPhotos(true);
+    const frame = map.calculateCameraOptionsFromTo(
+      v.camera,
+      v.eyeHeight,
+      v.groundTarget,
+      0,
+    );
+    map.jumpTo({ ...frame, zoom: frame.zoom - v.setback });
+    onCamera(true, true);
+  }
+  facadeMenu.onchange = () => {
+    if (!facadeMenu.value) return;
+    showFacade(facadeMenu.value);
+  };
+  const facadePopup = new ml.Popup({ maxWidth: "245px" });
   function syncCamera() {
     const raised = map.getPitch() > 2;
+    facadeToggle.disabled = !raised || !survey;
+    if (!raised) facadeMenu.value = "";
     if (raised === reliefActive) return;
     reliefActive = raised;
+    syncShadowLayers();
     onCamera(raised, false);
     if (raised && !relief && !loadingRelief) {
-      loadingRelief = import("./paris-9-relief.js")
-        .then(({ createRelief }) => {
+      loadingRelief = Promise.all([
+        import("./paris-9-relief.js"),
+        import("./street-facades.js"),
+        facadeSurvey,
+        import("./paris-9-buildings.js"),
+        Promise.all([
+          readLayer("maquette/walls.json.gz"),
+          fetch(directory + "maquette/roofs.json").then((response) => {
+            if (!response.ok)
+              throw new Error("Index des toitures indisponible");
+            return response.json();
+          }),
+        ]).catch((error) => {
+          console.warn(error);
+          return null;
+        }),
+      ])
+        .then(([{ createRelief }, facade, pilot, architecture, district]) => {
+          facadeRecord = facade.facadeRecord;
+          facadeToggle.disabled = !(district || pilot) || !reliefActive;
+          if (district) {
+            const walls = district[0];
+            survey = {
+              ...pilot,
+              sources: { ...pilot?.sources, ...walls.sources },
+            };
+            const authors = [
+              ...new Set(Object.values(survey.sources).map((s) => s.author)),
+            ].sort();
+            document.getElementById("facade-credit").textContent =
+              "Vues de rue Panoramax © " + authors.join(", ") + ".";
+          }
+          const recovered = district?.[1].recovered ?? {};
+          const volumes = {
+            ...buildings,
+            features: buildings.features.map((f, i) =>
+              recovered[i]
+                ? { ...f, properties: { ...f.properties, h: recovered[i] } }
+                : f,
+            ),
+          };
           relief = createRelief(
             map,
-            buildings,
+            volumes,
             models,
             activeSun,
             shadowsEnabled,
+            [w - 0.004, s - 0.003, e + 0.004, n + 0.003],
+            {
+              planIsFlat: true,
+              photos: (_building, xy, repaint) => {
+                const panels = pilot
+                  ? facade.facadeMeshes(
+                      xy,
+                      pilot,
+                      directory + (pilot.assetRoot ?? ""),
+                      map,
+                    )
+                  : [];
+                if (!district) return panels;
+                const [walls, roofs] = district;
+                const path = directory + "maquette/";
+                return [
+                  ...architecture.districtWalls(walls, path, map),
+                  ...architecture.districtRoofs(xy, roofs, path, map, repaint),
+                  ...panels,
+                ];
+              },
+              showPhotos: facadeToggle.checked,
+            },
           );
           map.addLayer(relief, "quarterNames");
+          syncShadowLayers();
+          map.moveLayer("streetNames", relief.id);
         })
         .catch((error) => {
           console.error(error);
@@ -375,6 +488,11 @@ export async function startMap(
     );
     treeVisible();
   }
+  function syncShadowLayers() {
+    const plan = shadowsEnabled && !(reliefActive && relief);
+    visibility("buildingShade", plan);
+    visibility("treeShade", plan);
+  }
   async function setShadows(hour, enabled) {
     if (wantedHour === hour && shadowsEnabled === enabled) return;
     const version = ++revision;
@@ -410,8 +528,7 @@ export async function startMap(
       if (version !== revision) return;
       activeSun = sun;
       relief?.setSun(sun, true);
-      visibility("buildingShade", true);
-      visibility("treeShade", true);
+      syncShadowLayers();
       status.textContent = "";
     } catch (error) {
       if (version !== revision) return;
@@ -427,6 +544,36 @@ export async function startMap(
   function hitAt(point) {
     if (reliefActive && relief) {
       const hit = relief.pick(point);
+      if (hit?.roof) {
+        const { height, measured, recovered, covering } = hit.roof;
+        const box = document.createElement("div"),
+          title = document.createElement("strong"),
+          text = document.createElement("p");
+        title.textContent =
+          "Toit · environ " + Math.round(height) + " m au-dessus du sol";
+        text.textContent =
+          (measured
+            ? "Relief issu du relevé LiDAR IGN de mars 2023."
+            : "Toit plat estimé à partir de la hauteur du bâtiment.") +
+          (recovered
+            ? " Hauteur du mur estimée par croisement avec l’Apur."
+            : "") +
+          (covering ? " Revêtement selon l’Apur · " + covering + "." : "") +
+          " Photo aérienne IGN 2024.";
+        box.append(title, text);
+        facadePopup
+          .setLngLat(map.unproject(point))
+          .setDOMContent(box)
+          .addTo(map);
+        return null;
+      }
+      if (hit?.facade) {
+        facadePopup
+          .setLngLat(map.unproject(point))
+          .setDOMContent(facadeRecord(hit.facade, survey))
+          .addTo(map);
+        return null;
+      }
       if (hit?.id) return ["trees", hit.id];
       if (hit?.building) return null;
     }
@@ -466,6 +613,7 @@ export async function startMap(
   status.textContent = "";
   return {
     locate,
+    showFacade,
     aimCamera,
     setShadows,
     setPhoto,

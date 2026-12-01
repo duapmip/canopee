@@ -77,6 +77,10 @@ Dans **Couches et légende**, les filtres Bus et Équipements affichent les lign
 
 Les fiches d’arbres renvoient au Guide des essences de Paris quand le nom botanique complet de l’inventaire y figure. Le port type et le feuillage décrivent l’essence. Les dimensions utilisées pour l’ombre restent précisées séparément. Régénérer ce rapprochement avec `node scripts/prepare-paris-9-species.mjs`.
 
+Le sélecteur « Façades 3D » ouvre un immeuble dans chacun des quatre quartiers. Un clic sur un mur indique les vues Panoramax utilisées ou le caractère estimé des ouvertures. Un clic sur un toit affiche la hauteur locale du modèle. La géométrie des toits provient du MNH IGN de mars 2023 et porte l’orthophoto 2024. Les ombres au sol en relief utilisent ce maillage. Le plan conserve les ombres horaires précalculées.
+
+Le traitement se régénère avec `uv run scripts/prepare-paris-9-model.py /chemin/vers/cache`, après la préparation de l’atlas et des vues de façade. L’option `--stage` reprend une étape avec les mêmes sources en cache. Les élévations illustrées des quatre points de vue et l’atlas de motifs sont conservés dans les données locales.
+
 ### Pilote Cadet
 
 La page `/cadet` compare l’ombre au 65 rue La Fayette sur deux photos Panoramax horodatées et dans deux modèles de bâti. Le sélecteur conserve le point et l’heure lorsqu’on passe des bâtiments de l’atlas aux volumes municipaux calibrés avec le modèle numérique de hauteur LiDAR de l’IGN. Le lien `/cadet?exemple=11h30` ouvre un cas où les deux prédictions diffèrent. On peut aussi examiner l’entrée du métro, l’arrêt du 45 et la station Vélib’. Pour régénérer l’extrait et les deux photos à partir de l’atlas local et des sources publiques, lancer `uv run scripts/prepare-cadet.py`.

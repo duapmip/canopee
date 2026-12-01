@@ -62,14 +62,14 @@ button[aria-pressed="true"] {
 }
 main {
   display: grid;
-  grid-template-columns: clamp(345px, 31vw, 440px) 1fr;
+  grid-template-columns: clamp(244px, 22vw, 282px) 1fr;
   height: calc(100dvh - 61px);
 }
 aside {
   grid-column: 1;
   grid-row: 1;
   overflow: auto;
-  padding: 22px clamp(18px, 2vw, 28px) 30px;
+  padding: 20px 17px 26px;
   border-right: 1px solid var(--line);
 }
 .map-area {
@@ -361,4 +361,87 @@ details ul {
 }
 .site-marker.maplibregl-marker-anchor-bottom-left::after {
   left: 0;
+}
+
+.pane-section {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding-top: 12px;
+}
+.pane-section h2 {
+  margin: 0 0 8px;
+}
+.layer-choice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+}
+.layer-choice input {
+  accent-color: #196552;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+#arrivals {
+  display: flex;
+  margin: 8px 0 4px;
+  padding: 0;
+  gap: 5px;
+  list-style: none;
+}
+#arrivals li {
+  flex: 1;
+  background: #edf4f1;
+  border-radius: 4px;
+  padding: 4px;
+  text-align: center;
+}
+#arrivals b,
+#arrivals time {
+  display: block;
+}
+#arrivals time,
+#passage-mode,
+.field-label,
+#direction-choice,
+#destination {
+  font-size: 13px;
+}
+#passage-mode {
+  color: #465f69;
+}
+#destination {
+  font-weight: 600;
+  line-height: 1.15;
+}
+#station-link:not([hidden]),
+.field-label,
+#direction-choice:not([hidden]) {
+  display: block;
+  margin: 7px 0 3px;
+}
+#station-link,
+#go-trees,
+#example {
+  font-size: 14px;
+}
+#go-trees {
+  margin-top: 5px;
+  padding: 4px 8px;
+}
+#result {
+  margin: 6px 0 0;
+}
+#example {
+  display: inline-block;
+  margin-top: 8px;
+}
+.site-marker.route-stop {
+  background: #fff;
+  color: #152a36;
+  border-color: #152a36;
+  z-index: 2;
+  white-space: nowrap;
+  font-weight: 700;
 }

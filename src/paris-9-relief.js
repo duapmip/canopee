@@ -54,6 +54,7 @@ export function createRelief(
   sun,
   shadows,
   groundBounds,
+  detail,
 ) {
   const frame = MercatorCoordinate.fromLngLat([2.338, 48.877]);
   const unit = frame.meterInMercatorCoordinateUnits();
@@ -67,7 +68,7 @@ export function createRelief(
   const camera = new T.Camera(),
     scene = new T.Scene();
   const buildingMesh = neighbourhoodMesh(buildings, xy);
-  const leafy = models.filter((m) => !m.bare);
+  const leafy = models.filter((m) => !m.bare && !(detail && m.local));
   const crowns = new T.InstancedMesh(
     new T.SphereGeometry(1, 24, 16),
     new T.MeshLambertMaterial({ color: 0x58996c, side: T.DoubleSide }),
@@ -95,7 +96,27 @@ export function createRelief(
     obj.updateMatrix();
     stems.setMatrixAt(i, obj.matrix);
   }
-  const meshes = [buildingMesh, crowns, stems];
+  const meshes = [
+    buildingMesh,
+    crowns,
+    stems,
+    ...(detail?.trees?.(models, xy) ?? []),
+  ];
+  const decor = detail?.kerbs ? [detail.kerbs(xy)] : [];
+  let renderer;
+  const photos =
+    detail?.photos?.(buildingMesh, xy, () => {
+      if (renderer) renderer.shadowMap.needsUpdate = true;
+      map.triggerRepaint();
+    }) ?? [];
+  for (const item of [...decor, ...photos]) scene.add(item);
+  for (const photo of photos) {
+    photo.visible = detail.showPhotos;
+    photo.userData.updateTexture?.();
+  }
+  const visibleRoofs = () =>
+    photos.filter((m) => m.visible && m.userData.isRoof && m.geometry.index);
+  for (const item of decor) item.receiveShadow = true;
   for (const mesh of meshes) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -129,12 +150,12 @@ export function createRelief(
   light.shadow.normalBias = 0.12;
   light.shadow.camera.near = 1;
   light.shadow.camera.far = 7500;
-  let renderer,
-    ready = false,
+  let ready = false,
     restoreMapDepth;
   // MapLibre reserves a slice of the depth buffer for its vector overlays. Its range
   // is correct for the colour pass, but would move every caster toward the sun in the shadow map.
-  for (const mesh of meshes) mesh.onBeforeRender = () => restoreMapDepth?.();
+  for (const mesh of [...meshes, ...photos, ...(ground ? [ground] : [])])
+    mesh.onBeforeRender = () => restoreMapDepth?.();
   const raycaster = new T.Raycaster();
   function updateLighting() {
     const { altitude, azimuth } = sun;
@@ -184,7 +205,7 @@ export function createRelief(
       map.on("moveend", updateLighting);
     },
     render(gl, options) {
-      if (!ground && map.getPitch() <= 2) return;
+      if ((!ground || detail?.planIsFlat) && map.getPitch() <= 2) return;
       camera.projectionMatrix
         .fromArray(options.defaultProjectionData.mainMatrix)
         .multiply(modelMatrix);
@@ -208,6 +229,14 @@ export function createRelief(
       }
       ready = true;
     },
+    setPhotos(enabled) {
+      for (const photo of photos) {
+        photo.visible = enabled;
+        photo.userData.updateTexture?.();
+      }
+      if (renderer) renderer.shadowMap.needsUpdate = true;
+      map.triggerRepaint();
+    },
     setSun(next, enabled) {
       sun = next;
       shadows = enabled;
@@ -224,8 +253,15 @@ export function createRelief(
           Math.sin(sun.altitude),
         ),
       );
-      const hit = raycaster.intersectObjects(meshes, false)[0];
-      return !hit ? "soleil" : hit.object === buildingMesh ? "bâti" : "arbre";
+      const hit = raycaster.intersectObjects(
+        [...meshes, ...visibleRoofs()],
+        false,
+      )[0];
+      return !hit
+        ? "soleil"
+        : hit.object === buildingMesh || hit.object.userData.isRoof
+          ? "bâti"
+          : "arbre";
     },
     pick(point) {
       if (!ready) return null;
@@ -239,17 +275,49 @@ export function createRelief(
         camera.projectionMatrixInverse,
       );
       raycaster.set(near, far.sub(near).normalize());
-      const hit = raycaster.intersectObjects(meshes, false)[0];
+      const panels = photos.filter(
+        (mesh) =>
+          mesh.visible &&
+          (mesh.userData.facades ||
+            mesh.userData.facadeAt ||
+            (mesh.userData.isRoof && mesh.geometry.index)),
+      );
+      const hit = raycaster.intersectObjects([...meshes, ...panels], false)[0];
+      if (hit?.object.userData.roofAt)
+        return {
+          building: true,
+          roof: hit.object.userData.roofAt(hit.faceIndex, hit.point.z),
+        };
+      if (hit?.object.userData.facadeAt)
+        return {
+          building: true,
+          facade: hit.object.userData.facadeAt(hit.faceIndex),
+        };
+      if (hit?.object.userData.facades)
+        return {
+          building: true,
+          facade: hit.object.userData.facades[Math.floor(hit.faceIndex / 2)],
+        };
       if (!hit) return null;
-      return hit.object === buildingMesh
+      return hit.object === buildingMesh || hit.object.userData.isRoof
         ? { building: true }
-        : { id: (hit.object === crowns ? leafy : models)[hit.instanceId].id };
+        : {
+            id:
+              hit.object.userData.treeId ??
+              (hit.object === crowns ? leafy : models)[hit.instanceId].id,
+          };
     },
     onRemove() {
       map.off("moveend", updateLighting);
-      for (const mesh of meshes) {
+      const materials = new Set();
+      for (const mesh of [...meshes, ...decor, ...photos]) {
+        mesh.userData.releaseTextures?.();
+        if (!materials.has(mesh.material)) {
+          if (!mesh.userData.releaseTextures) mesh.material.map?.dispose();
+          mesh.material.dispose();
+          materials.add(mesh.material);
+        }
         mesh.geometry.dispose();
-        mesh.material.dispose();
         mesh.dispose?.();
       }
       ground?.geometry.dispose();

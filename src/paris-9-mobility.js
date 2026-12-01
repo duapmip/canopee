@@ -1,3 +1,4 @@
+import { stopDepartures } from "./cadet-transit.js";
 import { Popup } from "maplibre-gl";
 
 const kinds = {
@@ -6,7 +7,7 @@ const kinds = {
   velib: "Station Vélib’",
 };
 
-export function addMobility(map, data) {
+export function addMobility(map, data, loadTimetable) {
   for (const [source, collection] of Object.entries({
     busRoutes: data.routes,
     busStops: data.stops,
@@ -115,7 +116,8 @@ export function addMobility(map, data) {
     data.stops.features.map((f) => [f.properties.id, f.properties]),
   );
   const popup = new Popup({ maxWidth: "260px", className: "mobility-popup" });
-  let lastBus, lastEquipment;
+  let lastBus, lastEquipment, timetable, visitPanel;
+  popup.on("close", () => visitPanel?.abort());
   function show(ids, value, filter) {
     for (const id of ids) {
       map.setFilter(id, filter);
@@ -155,10 +157,11 @@ export function addMobility(map, data) {
     const [hit] = map.queryRenderedFeatures(rect, {
       layers: ["facilityDot", "busStop"],
     });
-    let title, description, position;
+    let title, description, position, stop;
     if (hit) {
       const p = hit.properties;
       position = hit.geometry.coordinates;
+      if (["bus", "metro"].includes(p.kind)) stop = p;
       if (p.kind === "bus") {
         const labels = stops.get(p.id).labels;
         title = p.name;
@@ -187,7 +190,16 @@ export function addMobility(map, data) {
     heading.textContent = title;
     body.textContent = description;
     box.append(heading, body);
+    popup.remove();
     popup.setLngLat(position).setDOMContent(box).addTo(map);
+    if (stop) {
+      visitPanel = new AbortController();
+      timetable ??= loadTimetable().catch((error) => {
+        timetable = undefined;
+        throw error;
+      });
+      stopDepartures(box, stop, lastBus, timetable, visitPanel.signal);
+    }
     return true;
   }
   return { display, pick };

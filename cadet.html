@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Cadet · L’ombre au pied du métro | Canopée</title>
+    <title>Cadet · Carte de quartier | Canopée</title>
     <link rel="icon" href="./canopee-icon.png" />
   </head>
   <body>
@@ -17,7 +17,7 @@
         <div id="map"></div>
         <div class="camera-controls" role="group" aria-label="Vue de la carte">
           <button data-pitch="0" aria-pressed="false">2D</button
-          ><button data-pitch="55" aria-pressed="true">3D</button
+          ><button data-pitch="64" aria-pressed="true">3D</button
           ><button
             id="recenter"
             title="Recentrer la vue"
@@ -45,138 +45,144 @@
         </div>
         <span id="status" role="status">Ouverture du secteur…</span
         ><small class="credit"
-          >Ville de Paris · IGN · Île-de-France Mobilités · Vélib’
-          Métropole</small
+          >Ville de Paris · IGN · IDFM · Vélib’ · Façades · Panoramax CC
+          BY-SA</small
         >
       </section>
-      <aside aria-label="Comparaison terrain">
-        <p class="eyebrow">Paris 9ᵉ · Rue La Fayette</p>
-        <h1>Autour de Cadet</h1>
-        <p class="intro">
-          L’ombre du trottoir devant le kiosque du 65 rue La Fayette, vue depuis
-          la rue et depuis le modèle.
-        </p>
-        <h2>Prise de vue</h2>
-        <div class="photo-choices">
-          <button data-photo="juillet" aria-pressed="true">
-            17 juillet 2024 <b>14 h 16</b></button
-          ><button data-photo="decembre" aria-pressed="false">
-            3 décembre 2024 <b>11 h 12</b>
-          </button>
-        </div>
-        <figure>
+      <aside aria-label="Réglages de la carte">
+        <p class="eyebrow">Rue La Fayette · Paris 9ᵉ</p>
+        <h1>Cadet</h1>
+        <section class="pane-section">
+          <h2><label for="line">Prochains passages</label></h2>
+          <select id="line" aria-label="Ligne de transport"></select>
+          <label id="direction-choice" hidden
+            >Direction<select id="platform"></select
+          ></label>
+          <p id="destination"></p>
+          <ul id="arrivals" aria-label="Trois prochains départs"></ul>
+          <small id="passage-mode"></small>
           <a
-            id="open-image"
-            href="./data/cadet/juillet.jpg"
+            id="station-link"
+            href="https://scanpaname.com/station/cadet"
             target="_blank"
             rel="noopener"
-            aria-label="Agrandir la photo originale"
-            ><img
-              id="scene-photo"
-              src="./data/cadet/juillet.jpg"
-              alt="Trottoir devant le kiosque au carrefour Cadet en juillet" /><span
-              id="photo-pin"
-              aria-hidden="true"
-            ></span
-          ></a>
-          <figcaption>
+            hidden
+            >Voir la station sur ScanPaname ↗</a
+          >
+        </section>
+        <section class="pane-section">
+          <h2>Carte</h2>
+          <label class="layer-choice"
+            ><input type="checkbox" id="show-route" checked /> Tracé du
+            bus</label
+          >
+          <label class="layer-choice"
+            ><input type="checkbox" id="show-photos" checked /> Façades et toits
+            photo</label
+          >
+          <button type="button" id="go-trees">Voir les arbres</button>
+        </section>
+        <section class="pane-section">
+          <h2>Ombre</h2>
+          <div class="photo-choices">
+            <button data-photo="juillet" aria-pressed="true">Été</button
+            ><button data-photo="decembre" aria-pressed="false">Hiver</button>
+          </div>
+          <label for="place" class="field-label">Point de mesure</label>
+          <select id="place">
+            <option value="trottoir">Trottoir du kiosque</option>
+            <option value="metro">Métro Cadet · accès 1</option>
+            <option value="bus">Arrêt Cadet · bus 45</option>
+            <option value="velib">Vélib’ · Cadet – La Fayette</option>
+          </select>
+          <p id="result" aria-live="polite"></p>
+        </section>
+        <details>
+          <summary>Comparer avec la photo de rue</summary>
+          <figure>
             <a
-              id="photo-source"
-              href="https://panoramax.ign.fr"
+              id="open-image"
+              href="./data/cadet/juillet.jpg"
               target="_blank"
               rel="noopener"
-              >Immergis pour la Ville de Paris · Panoramax ↗</a
-            >
-          </figcaption>
-        </figure>
-        <p id="reading" class="reading"></p>
-        <h2>Modèle de bâti</h2>
-        <div class="switch" role="group" aria-label="Modèle de bâti">
-          <button data-model="base" aria-pressed="false">Atlas du 9ᵉ</button
-          ><button data-model="fine" aria-pressed="true">
-            Volumes + LiDAR
-          </button>
-        </div>
-        <h2><label for="place">Point à examiner</label></h2>
-        <select id="place">
-          <option value="trottoir">Trottoir devant le kiosque</option>
-          <option value="metro">Métro Cadet · accès 1</option>
-          <option value="bus">Arrêt Cadet · bus 45</option>
-          <option value="velib">Vélib’ · Cadet – La Fayette</option>
-        </select>
-        <p id="result" aria-live="polite"></p>
-        <a id="example" href="./cadet?exemple=11h30"
-          >Comparer les modèles au kiosque à 11 h 30 ↗</a
-        >
+              aria-label="Agrandir la photo originale"
+              ><img
+                id="scene-photo"
+                src="./data/cadet/juillet.jpg"
+                alt="Trottoir devant le kiosque au carrefour Cadet en juillet" /><span
+                id="photo-pin"
+                aria-hidden="true"
+              ></span
+            ></a>
+            <figcaption>
+              <a
+                id="photo-source"
+                href="https://panoramax.ign.fr"
+                target="_blank"
+                rel="noopener"
+                >Immergis pour la Ville de Paris · Panoramax ↗</a
+              >
+            </figcaption>
+          </figure>
+          <p id="reading" class="reading"></p>
+          <div class="switch" aria-label="Modèle de bâti">
+            <button data-model="base" aria-pressed="false">Bâti IGN</button
+            ><button data-model="fine" aria-pressed="true">
+              Bâti détaillé
+            </button>
+          </div>
+          <a id="example" href="./cadet?exemple=11h30"
+            >Voir le kiosque à 11 h 30 ↗</a
+          >
+        </details>
         <details id="method">
-          <summary>Données et limites</summary>
-          <p>
-            Le contour bleu suit l’emprise de l’accès au métro. Les traits
-            bordeaux à l’arrêt du 45 reprennent le mobilier relevé au plan de
-            voirie.
-          </p>
+          <summary>Données et crédits</summary>
           <p id="coverage"></p>
+          <p id="crown-coverage"></p>
           <p>
-            Le modèle de l’atlas utilise les hauteurs de bâtiments IGN. Le
-            modèle détaillé reprend les contours municipaux et attribue à chaque
-            volume la hauteur médiane des pixels LiDAR de 50 cm. Pour les
-            surplombs, la hauteur du dessous est estimée à partir des étages
-            indiqués. Des volumes IGN complètent les zones manquantes.
+            Les façades visibles depuis la rue sont projetées sur les volumes
+            municipaux. Les étages, les angles et les objets devant l’objectif
+            peuvent être décalés. La photo des toits date de 2024.
           </p>
           <p>
-            Les deux modèles supposent un sol horizontal et un ciel dégagé.
-            <span id="crown-coverage"></span>
-            En décembre, les arbres identifiés comme caducs sont représentés par
-            leur tronc. Les branches nues, le kiosque, les véhicules et le
-            mobilier ne participent pas au calcul.
+            <span id="facade-credit"></span> Les photos sont redressées sur
+            chaque mur. Une segmentation locale masque le ciel, les passants, la
+            végétation et les véhicules. Les pixels cachés peuvent être
+            complétés par une deuxième vue recalée. Les encadrements de fenêtres
+            repérés dans l’image ont un relief estimé de 8,5 cm. Clique sur une
+            façade pour retrouver ses photos.
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/"
+              >CC BY-SA 4.0</a
+            >.
           </p>
           <p>
-            Les photos ont été prises à environ 1,5 m l’une de l’autre, à deux
-            saisons différentes. Le cercle désigne la même portion de trottoir,
-            avec un placement approximatif. L’heure de Paris est calculée à
-            partir de l’horodatage de chaque prise de vue. Les inventaires et
-            les photos datent de campagnes différentes.
+            Le calcul suppose un sol horizontal et un ciel dégagé. Les branches
+            d’hiver et les bordures sont modélisées. Le mobilier, les véhicules
+            et la transparence du feuillage sont exclus du calcul.
           </p>
-          <ul>
-            <li>
-              <a
-                href="https://opendata.paris.fr/explore/dataset/volumesbatisparis/"
-                >Volumes bâtis · Ville de Paris, ODbL</a
-              >
-            </li>
-            <li>
-              <a href="https://geoservices.ign.fr/lidarhd"
-                >LiDAR HD et BD TOPO · IGN, Licence Ouverte</a
-              >
-            </li>
-            <li>
-              <a href="https://opendata.paris.fr/explore/dataset/les-arbres/"
-                >Arbres · Ville de Paris, ODbL</a
-              >
-            </li>
-            <li>
-              <a
-                href="https://opendata.paris.fr/explore/dataset/plan-de-voirie-acces-pietons-metro-et-parkings/"
-                >Emprise des accès piétons au métro · Ville de Paris</a
-              >
-            </li>
-            <li>
-              <a
-                href="https://opendata.paris.fr/explore/dataset/plan-de-voirie-mobiliers-urbains-abris-voyageurs-points-darrets-bus/"
-                >Mobilier des points d’arrêt de bus · Ville de Paris</a
-              >
-            </li>
-            <li>
-              <a href="./paris-9"
-                >Mobilités et fonds de voirie · sources de l’atlas</a
-              >
-            </li>
-            <li>
-              <a href="https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
-                >Photographies · Licence Ouverte 2.0</a
-              >
-            </li>
-          </ul>
+          <p>
+            Les contours de la chaussée, des trottoirs et des passages piétons
+            viennent du plan de voirie. L’espacement des bandes blanches est
+            estimé.
+          </p>
+          <p>
+            <a
+              href="https://opendata.paris.fr/explore/dataset/volumesbatisparis/"
+              >Bâti et voirie · Ville de Paris</a
+            >
+            ·
+            <a href="https://opendata.paris.fr/explore/dataset/les-arbres/"
+              >Arbres</a
+            >
+            ·
+            <a href="https://geoservices.ign.fr/lidarhd"
+              >LiDAR HD et orthophotos · IGN</a
+            >
+            ·
+            <a href="https://prim.iledefrance-mobilites.fr/fr"
+              >Tracés et horaires · IDFM</a
+            >
+          </p>
         </details>
       </aside>
     </main>

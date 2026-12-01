@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { gunzipSync } from "node:zlib";
+
+for (const sector of ["cadet", "paris-9"]) {
+  test(
+    "Photographs align with building heights and link to their panoramas in " +
+      sector,
+    () => {
+      const directory = new URL(
+        "../public/data/" + sector + "/",
+        import.meta.url,
+      );
+      const read = (file) =>
+        JSON.parse(gunzipSync(readFileSync(new URL(file, directory))));
+      const survey = read("facades.json.gz");
+      const buildings =
+        sector === "cadet"
+          ? read("site.json.gz").fine
+          : read("buildings.json.gz");
+      for (const path of survey.textures) {
+        for (const file of [path, path.replace(".webp", "-preview.webp")]) {
+          assert.equal(
+            readFileSync(new URL(file, directory)).toString("ascii", 8, 12),
+            "WEBP",
+          );
+        }
+      }
+      for (const f of survey.faces) {
+        assert.ok(survey.textures[f.page]);
+        const [l, b, r, t] = f.uv;
+        assert.ok(0 <= l && l < r && r <= 1 && 0 <= b && b < t && t <= 1);
+        const volume = buildings.features[f.building];
+        assert.deepEqual(f.z, [
+          volume.properties.base ?? 0,
+          volume.properties.h,
+        ]);
+        const polygons =
+          volume.geometry.type === "Polygon"
+            ? [volume.geometry.coordinates]
+            : volume.geometry.coordinates;
+        for (const ll of [f.a, f.b])
+          assert.ok(
+            polygons.some((poly) =>
+              poly[0].some(
+                ([x, y]) =>
+                  Math.hypot((ll[0] - x) * 73000, (ll[1] - y) * 111000) < 0.3,
+              ),
+            ),
+          );
+        assert.ok(
+          f.photos.length >= 1 &&
+            f.photos.every(
+              (id) => survey.sources[id]?.author && survey.sources[id]?.seq,
+            ),
+        );
+        for (const [x, y, x2, y2] of f.openings)
+          assert.ok(0 < x && x < x2 && x2 < 1 && 0 < y && y < y2 && y2 < 1);
+      }
+      if (sector === "paris-9") {
+        assert.equal(new Set(survey.examples.map((v) => v.name)).size, 4);
+        const corner = survey.faces.filter((f) => f.kind === "reconstruction");
+        assert.equal(corner.length, 3);
+        assert.deepEqual(corner[0].b, corner[1].a);
+        assert.deepEqual(corner[1].b, corner[2].a);
+        assert.ok(corner.every((f) => f.building === survey.roof.building));
+        assert.equal(
+          readFileSync(new URL(survey.roof.file, directory)).readUInt16BE(),
+          0xffd8,
+        );
+        assert.equal(new Set(corner[2].photos).size, 3);
+        for (const f of corner) {
+          assert.ok(
+            f.projections.every(
+              ([l, d, r, u, depth]) =>
+                l >= 0 &&
+                l < r &&
+                r <= 1 &&
+                d >= 0 &&
+                d < u &&
+                u <= 1 &&
+                depth > 0,
+            ),
+          );
+          assert.ok(f.photos.every((id) => survey.sources[id].license));
+        }
+      }
+    },
+  );
+}
+
+test("district wall textures retain matching sources and evidence at every level of detail", () => {
+  const directory = new URL(
+    "../public/data/paris-9/maquette/",
+    import.meta.url,
+  );
+  const read = (path) =>
+    JSON.parse(gunzipSync(readFileSync(new URL(path, directory))));
+  const { walls, shots, sources, periods, authored, counts } =
+    read("walls.json.gz");
+  const { faces, textures, sources: panelSources } = read("panels.json.gz");
+  assert.ok(walls.length >= counts.walls && counts.modelled > 3500);
+  assert.ok(counts.restored > 150 && counts.multiview >= counts.restored);
+  assert.equal(new Set(authored).size, 6);
+  assert.equal(faces.filter((f) => f.kind === "reconstruction").length, 6);
+  assert.ok(
+    walls.every(
+      (w) =>
+        w[6] > w[5] &&
+        Boolean(periods[w[0]]) &&
+        w[10].every((i) => sources[shots[i]]),
+    ),
+  );
+  for (const f of faces) {
+    assert.ok(textures[f.page] && f.z[1] > f.z[0]);
+    assert.ok(
+      f.photos.length >= (f.kind === "photo-band" ? 2 : 1) &&
+        f.photos.every(
+          (id) => panelSources[id]?.seq && panelSources[id]?.license,
+        ),
+    );
+    const [l, b, r, t] = f.uv;
+    assert.ok(0 <= l && l < r && r <= 1 && 0 <= b && b < t && t <= 1);
+  }
+  for (const file of textures) {
+    for (const name of [file, file.replace(".webp", "-preview.webp")])
+      assert.equal(
+        readFileSync(new URL(name, directory)).toString("ascii", 8, 12),
+        "WEBP",
+      );
+  }
+});
+
+test("roof tiles contain indexed relief in metres and the Faubourg roof rises above the cornice", () => {
+  const directory = new URL(
+    "../public/data/paris-9/maquette/",
+    import.meta.url,
+  );
+  const manifest = JSON.parse(readFileSync(new URL("roofs.json", directory)));
+  const scale = 6371008.8 * Math.cos((48.877 * Math.PI) / 180);
+  function xy([lng, lat]) {
+    const merc = (lat) => Math.asinh(Math.tan((lat * Math.PI) / 180));
+    return [
+      (scale * (lng - 2.338) * Math.PI) / 180,
+      scale * (merc(lat) - merc(48.877)),
+    ];
+  }
+  const [pilotX, pilotY] = xy([2.341985, 48.87416]);
+  let triangles = 0,
+    highest = 0;
+  for (const group of manifest.groups) {
+    const buffer = gunzipSync(
+      readFileSync(new URL(group.name + ".bin.gz", directory)),
+    );
+    const n = buffer.readUInt32LE(0),
+      m = buffer.readUInt32LE(4);
+    assert.equal(buffer.length, 8 + n * 6 + m * 4);
+    assert.equal(m % 3, 0);
+    for (let i = 8 + 6 * n; i < buffer.length; i += 4)
+      if (buffer.readUInt32LE(i) >= n) assert.fail("Roof index out of bounds");
+    for (let i = 8; i < 8 + 6 * n; i += 6) {
+      const x = buffer.readInt16LE(i) / 10,
+        y = buffer.readInt16LE(i + 2) / 10,
+        z = buffer.readInt16LE(i + 4) / 10;
+      if (Math.hypot(x - pilotX, y - pilotY) < 3.8)
+        highest = Math.max(highest, z);
+    }
+    triangles += m / 3;
+    for (const suffix of [".webp", "-preview.webp"])
+      assert.equal(
+        readFileSync(new URL(group.name + suffix, directory)).toString(
+          "ascii",
+          8,
+          12,
+        ),
+        "WEBP",
+      );
+  }
+  assert.ok(manifest.measured.includes(2389));
+  assert.equal(manifest.triangles, triangles);
+  assert.ok(
+    highest > 23 && highest < 32,
+    "Measured roof height in metres: " + highest,
+  );
+});
