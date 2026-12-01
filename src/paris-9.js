@@ -105,10 +105,12 @@ function factList(entries) {
 }
 
 async function init() {
-  const [atlas, buildings, canopy] = await Promise.all([
+  const [atlas, buildings, canopy, mobility, speciesGuide] = await Promise.all([
     readLayer("atlas.json.gz"),
     readLayer("buildings.json.gz"),
     readLayer("canopy-2021.json.gz"),
+    readLayer("mobilites.json.gz").catch(() => null),
+    readLayer("essences.json.gz").catch(() => ({})),
   ]);
   for (const f of atlas.parks)
     f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
@@ -135,6 +137,43 @@ async function init() {
     " hauteurs renseignées. Pour " +
     fmt(aerialCount) +
     " arbres, la largeur de la couronne s’appuie aussi sur le couvert végétal détecté en 2021.";
+  const busFilter = $("bus-filter"),
+    equipmentFilter = $("equipment-filter");
+  if (mobility) {
+    const routes = mobility.routes.features
+      .map((f) => f.properties)
+      .sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
+    for (const route of routes)
+      busFilter.add(new Option(route.title, route.id));
+    busFilter.disabled = false;
+    equipmentFilter.disabled = false;
+    const facilities = mobility.facilities.features;
+    const count = (k) =>
+      facilities.filter((f) => f.properties.kind === k).length;
+    $("mobility-method").textContent =
+      routes.length +
+      " tracés de bus coupent le contour du 9ᵉ. " +
+      mobility.stops.features.length +
+      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les cercles blancs indiquent les points d’arrêt, qui peuvent différer selon le sens. Les repères situent " +
+      count("metro") +
+      " accès de métro (M), " +
+      count("fontaine") +
+      " fontaines (E) et " +
+      count("velib") +
+      " stations Vélib’ (V). Touchez un repère pour lire sa fiche. Ces couches décrivent les emplacements et la desserte publiés.";
+    for (const source of Object.values(mobility.sources)) {
+      const item = elem("li"),
+        link = elem("a", source.title);
+      link.href = source.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      item.append(link, " · " + source.license + " · " + source.date);
+      $("source-links").append(item);
+    }
+  } else {
+    $("mobility-method").textContent =
+      "La couche locale des mobilités est indisponible.";
+  }
   const stations = await fetch("./data/stations.json").then((response) =>
     response.json(),
   );
@@ -238,6 +277,13 @@ async function init() {
     else url.searchParams.delete("fond");
     if (!shadows) url.searchParams.set("ombres", "0");
     else url.searchParams.delete("ombres");
+    for (const [key, control] of [
+      ["bus", busFilter],
+      ["equipements", equipmentFilter],
+    ]) {
+      if (control.value) url.searchParams.set(key, control.value);
+      else url.searchParams.delete(key);
+    }
     if (hour !== 16) url.searchParams.set("heure", hour);
     else url.searchParams.delete("heure");
     if (url.href !== location.href)
@@ -335,6 +381,33 @@ async function init() {
           ["Domaine municipal", p.domain],
         ]),
       );
+      const profile = speciesGuide[latin];
+      if (profile) {
+        box.append(
+          elem("h3", "Port type de l’essence", "minor-title"),
+          elem(
+            "p",
+            [
+              profile.shape,
+              profile.foliage && "feuillage " + profile.foliage.toLowerCase(),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "summary-text",
+          ),
+        );
+        if (profile.pdf) {
+          const link = elem(
+            "a",
+            "Fiche botanique de la Ville ↗",
+            "station-link",
+          );
+          link.href = profile.pdf;
+          link.target = "_blank";
+          link.rel = "noopener";
+          box.append(link);
+        }
+      }
       const m = modelById.get(id);
       if (m) {
         box.append(
@@ -586,6 +659,7 @@ async function init() {
     for (const a of document.querySelectorAll("[data-station]"))
       a.href =
         "./?" + new URLSearchParams({ station: a.dataset.station, h: hour });
+    map?.setMobility?.(busFilter.value, equipmentFilter.value);
     map?.setPhoto(photo);
     map?.setShadows(hour, shadows);
     if (updateUrl) storeURL();
@@ -600,6 +674,17 @@ async function init() {
       shadows = u.has("ombres")
         ? u.get("ombres") !== "0"
         : u.get("vue") !== "photo";
+      for (const [key, control] of [
+        ["bus", busFilter],
+        ["equipements", equipmentFilter],
+      ]) {
+        const value = u.get(key);
+        control.value =
+          !control.disabled &&
+          [...control.options].some((o) => o.value === value)
+            ? value
+            : "";
+      }
       map?.aimCamera(camera === "relief", 0);
       const h = Number(u.get("heure"));
       hour = Number.isInteger(h) && h >= 7 && h <= 21 ? h : 16;
@@ -693,6 +778,7 @@ async function init() {
     display();
   };
   $("show-cover").onchange = () => display();
+  busFilter.onchange = equipmentFilter.onchange = () => display();
   $("hour").oninput = () => {
     stopPlay();
     hour = Number($("hour").value);
@@ -706,6 +792,7 @@ async function init() {
       buildings,
       canopy,
       models,
+      mobility,
       (k, id) => select(k, id),
       (raised, save) => {
         camera = raised ? "relief" : "plan";

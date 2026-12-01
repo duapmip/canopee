@@ -1,6 +1,7 @@
 import * as ml from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { addMobility } from "./paris-9-mobility.js";
 import { projectedTreeShadows, summerSun } from "./paris-9-trees.js";
 
 ml.setWorkerUrl(worker);
@@ -79,6 +80,7 @@ export async function startMap(
   buildings,
   canopy,
   models,
+  mobilityData,
   onPick,
   onCamera,
 ) {
@@ -235,6 +237,7 @@ export async function startMap(
       resolve();
     });
   });
+  const mobility = mobilityData && addMobility(map, mobilityData);
   const visibility = (id, show) =>
     map.setLayoutProperty(id, "visibility", show ? "visible" : "none");
   const treeVisible = () =>
@@ -426,6 +429,7 @@ export async function startMap(
       if (hit?.id) return ["trees", hit.id];
       if (hit?.building) return null;
     }
+    if (mobility?.pick(point)) return null;
     const hit = map.queryRenderedFeatures(
       [
         [point.x - 4, point.y - 4],
@@ -459,5 +463,11 @@ export async function startMap(
   new ResizeObserver(() => map.resize()).observe(map.getContainer());
   locate(null, null, 0);
   status.textContent = "";
-  return { locate, aimCamera, setShadows, setPhoto };
+  return {
+    locate,
+    aimCamera,
+    setShadows,
+    setPhoto,
+    setMobility: mobility?.display,
+  };
 }

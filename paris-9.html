@@ -118,8 +118,25 @@
         </div>
         <div class="map-bottom">
           <details id="legend">
-            <summary>Légende</summary>
+            <summary>Couches et légende</summary>
             <div id="legend-items"></div>
+            <label class="atlas-filter"
+              >Bus
+              <select id="bus-filter" disabled>
+                <option value="">Masquer</option>
+                <option value="tous">Toutes les lignes</option>
+              </select>
+            </label>
+            <label class="atlas-filter"
+              >Équipements
+              <select id="equipment-filter" disabled>
+                <option value="">Masquer</option>
+                <option value="tous">Tous</option>
+                <option value="metro">M · Accès métro</option>
+                <option value="fontaine">E · Eau potable</option>
+                <option value="velib">V · Vélib’</option>
+              </select>
+            </label>
             <label class="tree-toggle"
               ><input type="checkbox" id="show-shadows" checked /> Ombres
               simulées</label
@@ -143,7 +160,7 @@
           Explorer le 9<sup>e</sup> ↑
         </button>
         <small class="credit"
-          >Ville de Paris · IGN · Apur ·
+          >Ville de Paris · IGN · Apur · IDFM ·
           <a
             href="https://www.openstreetmap.org/copyright"
             target="_blank"
@@ -221,8 +238,25 @@
         La photographie aérienne IGN est du millésime 2024. Des plantations ou
         travaux ultérieurs peuvent expliquer un écart avec l’inventaire.
       </p>
+      <p>
+        Le Guide des essences de Paris décrit la forme habituelle de la couronne
+        et le feuillage de l’essence. La fiche de l’arbre les affiche quand son
+        nom botanique, cultivar compris, correspond au guide. Le port réel après
+        élagage peut différer.
+      </p>
+      <h3>Mobilités et équipements</h3>
+      <p id="mobility-method">Chargement des sources locales…</p>
       <h3>Données ouvertes</h3>
       <ul id="source-links">
+        <li>
+          <a
+            href="https://opendata.paris.fr/explore/dataset/fiches-essences-du-guide-des-essences-de-paris/"
+            target="_blank"
+            rel="noopener"
+            >Guide des essences · Ville de Paris</a
+          >
+          · ODbL
+        </li>
         <li>
           <a
             href="https://www.apur.org/fr/open-data-cartes/open-data/hauteur-vegetation-metropole-grand-paris-donnees-raster"

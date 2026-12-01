@@ -735,3 +735,41 @@ dialog a {
     width: min(225px, 70%);
   }
 }
+.atlas-filter {
+  border-top: 1px solid var(--rule);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.atlas-filter select {
+  min-width: 0;
+  max-width: 145px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 3px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+.mobility-popup .maplibregl-popup-content {
+  font:
+    15px/1.35 "Source Sans 3",
+    sans-serif;
+  color: var(--ink);
+  padding: 10px 24px 10px 12px;
+}
+.mobility-popup p {
+  font-size: 13px;
+  margin: 2px 0 0;
+}
+@media (max-width: 740px) {
+  .map-bottom:has(#legend:not([open])) {
+    max-width: calc(35% - 14px);
+  }
+  #legend:not([open]) summary {
+    line-height: 1.05;
+  }
+}

@@ -73,6 +73,10 @@ Les hauteurs et circonférences proviennent de l’inventaire municipal. La couc
 
 Pour actualiser les données municipales, les axes d’allées OpenStreetMap et les photos IGN, lancer `uv run scripts/prepare-paris-9.py` depuis le dépôt. Puis `uv run scripts/prepare-paris-9-canopy.py` régénère les rapprochements Apur et `uv run scripts/prepare-paris-9-shadows.py` recalcule les 15 heures de projection du bâti. Les extraits Paris Data, OpenStreetMap et Apur sont sous ODbL. Les données IGN utilisées pour le bâti et l’orthophoto sont sous Licence Ouverte. L’ouverture habituelle du prototype utilise directement les fichiers locaux préparés.
 
+Dans **Couches et légende**, les filtres Bus et Équipements affichent les lignes GTFS et leurs points d’arrêt, les accès reliés aux zones de métro IDFM, les fontaines à boire et les stations Vélib’. Le lien `/paris-9?bus=tous&equipements=tous` ouvre ces couches. L’extraction conserve les tracés qui coupent le contour et les points dans le 9ᵉ, sans condition sur le nom de commune. Les points décrivent la desserte publiée, indépendamment de l’heure de simulation de l’ombre. Régénérer les données avec `uv run scripts/prepare-paris-9-mobility.py`. Les sources, licences et dates figurent dans le panneau Sources.
+
+Les fiches d’arbres renvoient au Guide des essences de Paris quand le nom botanique complet de l’inventaire y figure. Le port type et le feuillage décrivent l’essence. Les dimensions utilisées pour l’ombre restent précisées séparément. Régénérer ce rapprochement avec `node scripts/prepare-paris-9-species.mjs`.
+
 ## Installation et utilisation
 
 Node.js récent et un navigateur compatible avec `DecompressionStream` sont nécessaires. Les données préparées et compressées sont incluses dans `public/data/` : la démo démarre sans recalculer toutes les rues.
