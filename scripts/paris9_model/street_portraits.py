@@ -15,6 +15,7 @@ from publish import as_lonlat, source
 from scipy.spatial import cKDTree
 from shapely import STRtree, make_valid
 from shapely.geometry import LineString
+from window_frames import build as add_frames
 
 
 def prepare(cache, fill_gaps=False):
@@ -332,6 +333,7 @@ def pack(cache, data, cams):
             "examples": examples,
         },
     )
+    add_frames()
     print(
         "Published",
         len(faces),

@@ -1256,3 +1256,132 @@ button.line-choice[aria-pressed="true"] {
     max-height: 53dvh;
   }
 }
+#sun-card {
+  position: absolute;
+  top: 66px;
+  left: 17px;
+  max-width: min(294px, calc(100% - 70px));
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: #fffef9;
+  box-shadow: 0 2px 12px #163c3022;
+  color: #233e34;
+  font-size: 13px;
+}
+.sun-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sun-heading strong {
+  font-weight: 650;
+}
+#end-scenario {
+  font-size: 20px;
+  line-height: 1;
+  padding: 0 3px;
+  color: #425b51;
+}
+#solar-colors {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+#solar-colors span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+#solar-colors i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+#solar-tools {
+  padding: 2px 0 7px;
+}
+#solar-tools summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: #365749;
+}
+#solar-tools p,
+#gain-time {
+  font-size: 12px;
+  color: #4c645a;
+}
+#solar-tools p {
+  margin: 5px 0;
+}
+#sun-streets button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  padding: 5px 0;
+  gap: 8px;
+  font-size: 13px;
+}
+#sun-streets strong {
+  white-space: nowrap;
+  font-weight: 600;
+}
+#test-shade {
+  background: #245541;
+  color: #fff;
+  border-radius: 7px;
+  padding: 6px 12px;
+  margin: 6px 0 0;
+  font-weight: 600;
+}
+#test-shade:disabled {
+  opacity: 0.55;
+}
+#solar-result:not(:empty),
+#point-sun {
+  margin: 8px 0 2px;
+}
+.options-gain {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+.options-gain button {
+  display: grid;
+  flex: 1;
+  text-align: left;
+  border-radius: 7px;
+  background: #eff1ea;
+  color: #283e35;
+  padding: 6px 8px;
+  line-height: 1.2;
+}
+.options-gain strong {
+  font-size: 19px;
+}
+.options-gain small {
+  font-size: 11px;
+}
+.options-gain [aria-pressed="true"] {
+  background: #255540;
+  color: white;
+}
+#sun-card[hidden],
+#solar-tools[hidden],
+#solar-comparison[hidden],
+#end-scenario[hidden] {
+  display: none;
+}
+@media (max-width: 740px) {
+  #sun-card {
+    left: 9px;
+    top: 52px;
+    padding: 8px 10px;
+  }
+  body:has(#station-card:not([hidden])) #sun-card {
+    display: none;
+  }
+}

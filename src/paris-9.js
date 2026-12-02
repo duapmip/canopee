@@ -106,7 +106,7 @@ function factList(entries) {
 }
 
 async function init() {
-  const [atlas, buildings, canopy, mobility, speciesGuide, silhouettes] =
+  const [atlas, buildings, canopy, mobility, speciesGuide, silhouettes, bins] =
     await Promise.all([
       readLayer("atlas.json.gz"),
       readLayer("buildings.json.gz"),
@@ -114,6 +114,7 @@ async function init() {
       readLayer("mobilites.json.gz").catch(() => null),
       readLayer("essences.json.gz").catch(() => ({})),
       readLayer("arbres/silhouettes.json.gz").catch(() => ({})),
+      readLayer("corbeilles.json.gz").catch(() => null),
     ]);
   for (const f of atlas.parks)
     f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
@@ -157,6 +158,15 @@ async function init() {
     equipmentFilter.disabled = false;
     $("metro-filter").disabled = $("vehicle-filter").disabled = false;
     const facilities = mobility.facilities.features;
+    if (bins) {
+      facilities.push(...bins.features);
+      mobility.sources.corbeilles = {
+        title: "Corbeilles cartographiées par les contributeurs OpenStreetMap",
+        url: "https://www.openstreetmap.org/copyright",
+        license: "ODbL 1.0",
+        date: bins.date,
+      };
+    }
     const count = (k) =>
       facilities.filter((f) => f.properties.kind === k).length;
     $("mobility-method").textContent =
@@ -167,9 +177,11 @@ async function init() {
       count("metro") +
       " accès de métro (M), " +
       count("fontaine") +
-      " fontaines (E) et " +
+      " fontaines, " +
       count("velib") +
-      " stations Vélib’ (V). Touchez un repère pour lire sa fiche. Ces couches décrivent les emplacements et la desserte publiés.";
+      " stations Vélib’ et " +
+      count("corbeille") +
+      " corbeilles répertoriées dans OpenStreetMap. L’inventaire des corbeilles est partiel. Les petits volumes 3D du mobilier sont indicatifs. Touchez un repère pour lire sa fiche. Ces couches décrivent les emplacements et la desserte publiés.";
     for (const source of Object.values(mobility.sources)) {
       const item = elem("li"),
         link = elem("a", source.title);
@@ -275,6 +287,17 @@ async function init() {
 
   function storeURL(push = false) {
     const url = new URL(location.href);
+    const trial = map?.getTrial();
+    if (trial) {
+      url.searchParams.set(
+        "essai",
+        trial.point.map((n) => n.toFixed(8)).join(","),
+      );
+      url.searchParams.set("option", trial.kind);
+    } else {
+      url.searchParams.delete("essai");
+      url.searchParams.delete("option");
+    }
     for (const key of Object.values(keys)) url.searchParams.delete(key);
     if (selection) url.searchParams.set(keys[selection.kind], selection.id);
     const facade = $("facade-example").value;
@@ -289,6 +312,7 @@ async function init() {
     for (const [key, control] of [
       ["bus", busFilter],
       ["equipements", equipmentFilter],
+      ["exposition", $("exposure-mode")],
     ]) {
       if (key === "bus" && !control.value) url.searchParams.set(key, "0");
       else if (control.value) url.searchParams.set(key, control.value);
@@ -738,6 +762,7 @@ async function init() {
       $("metro-filter").checked,
       $("vehicle-filter").checked,
     );
+    map?.setExposure($("exposure-mode").value, hour);
     map?.setPhoto(photo);
     map?.setShadows(hour, shadows);
     if (updateUrl) storeURL();
@@ -747,8 +772,10 @@ async function init() {
     try {
       const u = new URLSearchParams(location.search);
       if (!u.size) {
-        u.set("vue", "relief");
-        u.set("facades", "Palais Garnier");
+        u.set("exposition", "apres-midi");
+        u.set("equipements", "services");
+        u.set("bus", "0");
+        u.set("metro", "0");
       }
       stopPlay();
       camera = u.get("vue") === "relief" ? "relief" : "plan";
@@ -759,6 +786,7 @@ async function init() {
       for (const [key, control] of [
         ["bus", busFilter],
         ["equipements", equipmentFilter],
+        ["exposition", $("exposure-mode")],
       ]) {
         const value = u.get(key) ?? (key === "bus" ? "tous" : "");
         control.value =
@@ -781,6 +809,7 @@ async function init() {
       if (!k && !u.has("arret") && u.get("facades") && camera === "relief")
         map?.showFacade(u.get("facades"));
       display(false);
+      map?.restoreTrial(u.get("essai"), u.get("option"));
       if (u.get("arret")) map?.openStop?.(u.get("arret"), true);
     } finally {
       restoring = false;
@@ -857,6 +886,7 @@ async function init() {
   $("show-cover").onchange = () => display();
   busFilter.onchange =
     equipmentFilter.onchange =
+    $("exposure-mode").onchange =
     $("metro-filter").onchange =
     $("vehicle-filter").onchange =
       () => display();

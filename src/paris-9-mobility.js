@@ -2,10 +2,13 @@ import { stopDepartures } from "./paris-9-board.js";
 import { mountTraffic } from "./paris-9-traffic.js";
 import { Popup } from "maplibre-gl";
 
+import { equipmentIcons } from "./paris-9-equipment-icons.js";
+
 const kinds = {
   metro: "Accès métro",
   fontaine: "Fontaine à boire",
   velib: "Station Vélib’",
+  corbeille: "Mobilier de propreté",
 };
 
 export function addMobility(map, data, loadTimetable, loadTraffic) {
@@ -97,7 +100,9 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       "#253956",
       "fontaine",
       "#006a98",
-      "#6b3b76",
+      "corbeille",
+      "#53665e",
+      "#426c21",
     ],
     "circle-radius": [
       "interpolate",
@@ -113,25 +118,27 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     "circle-stroke-color": "#fff",
     "circle-stroke-width": 1.5,
   });
+  equipmentIcons(map);
   layer(
     "facilityMark",
     "facilities",
     "symbol",
-    { "text-color": "#fff" },
+    {},
     {
-      "text-field": [
-        "match",
-        ["get", "kind"],
-        "metro",
-        "M",
-        "fontaine",
-        "E",
-        "V",
+      "icon-image": ["concat", "equip-", ["get", "kind"]],
+      "icon-size": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        13,
+        0.33,
+        16,
+        0.47,
+        20,
+        0.62,
       ],
-      "text-font": ["Arial"],
-      "text-size": ["interpolate", ["linear"], ["zoom"], 13, 8, 16, 11, 20, 13],
-      "text-allow-overlap": true,
-      "text-ignore-placement": true,
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
     },
   );
 
@@ -385,10 +392,12 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       const kinds = [
         ...(metro ? ["metro"] : []),
         ...(equipment === "tous"
-          ? ["velib", "fontaine"]
-          : equipment
-            ? [equipment]
-            : []),
+          ? ["velib", "fontaine", "corbeille"]
+          : equipment === "services"
+            ? ["velib", "fontaine"]
+            : equipment
+              ? [equipment]
+              : []),
       ];
       show(["facilityDot", "facilityMark"], kinds.length, [
         "in",
@@ -504,7 +513,15 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     body.className = "stop-kind";
     heading.textContent = title;
     body.textContent = description;
-    box.append(body, heading);
+    box.append(heading, body);
+    if (hit?.properties.kind === "corbeille") {
+      const a = document.createElement("a");
+      a.href = hit.properties.url;
+      a.textContent = "Fiche OpenStreetMap";
+      a.rel = "noopener";
+      a.target = "_blank";
+      box.append(a);
+    }
     popup.remove();
     popup.setLngLat(position).setDOMContent(box).addTo(map);
     return true;

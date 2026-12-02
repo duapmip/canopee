@@ -25,7 +25,11 @@ export function treeModel(tree, matches = {}) {
 }
 
 export function summerSun(hour) {
-  return sunPosition(new Date(Date.UTC(2026, 5, 25, hour - 2)), 48.877, 2.338);
+  return sunPosition(
+    new Date(Date.UTC(2026, 5, 25) + (hour - 2) * 3600000),
+    48.877,
+    2.338,
+  );
 }
 
 const directions = Array.from({ length: 40 }, (_, i) => {

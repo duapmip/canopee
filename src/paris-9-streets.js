@@ -20,7 +20,11 @@ export async function streetSurfaces(map, directory, readLayer, isPhoto) {
     layout: { visibility: isPhoto() ? "none" : "visible" },
     paint: { "fill-color": color },
   });
-  const textured = [];
+  // Paved neutral ground fills the gaps between surveyed sidewalk and roadway polygons.
+  const streetGround = base("streetGround", "streets", "#acaaa2");
+  streetGround.minzoom = 16;
+  map.addLayer(streetGround, "sidewalk");
+  const textured = [["streetGround", "paving"]];
   for (const [id, kind, color, texture] of surfaces) {
     const layer = base(id, "streetSurvey", color);
     layer.filter = ["==", ["get", "surface"], kind];
@@ -43,6 +47,7 @@ export async function streetSurfaces(map, directory, readLayer, isPhoto) {
 }
 
 export const roadLayers = [
+  "streetGround",
   "carriageway",
   "pavementSurface",
   "sharedSurface",

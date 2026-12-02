@@ -70,7 +70,7 @@ function typology(era, rgb) {
   return era === 3 || era === 5 ? 0 : 1;
 }
 
-export function districtWalls(data, directory, map) {
+export function districtWalls(data, directory, map, omitted) {
   const atlas = new T.TextureLoader().load(directory + "elevations.webp", () =>
     map.triggerRepaint(),
   );
@@ -80,7 +80,7 @@ export function districtWalls(data, directory, map) {
   const groups = new Map(),
     bespoke = new Set(data.authored);
   data.walls.forEach((face, id) => {
-    if (bespoke.has(id)) return;
+    if (bespoke.has(id) || omitted?.has(face[0])) return;
     const [owner, x1, y1, x2, y2, base, top, court, spacing, rgb, shots] = face;
     const dx = (x2 - x1) / 10,
       dy = (y2 - y1) / 10,
@@ -192,6 +192,7 @@ async function roofGeometry(
   materials,
   bearings,
   finishes,
+  omitted,
 ) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("Maillage de toiture indisponible");
@@ -225,6 +226,11 @@ async function roofGeometry(
   const dome = xy([2.33173, 48.871978]);
   let start = 0;
   for (const [end, owner] of ranges) {
+    if (omitted?.has(owner)) {
+      index.fill(index[start * 3], start * 3, end * 3);
+      start = end;
+      continue;
+    }
     const finish = { T: 1, M: 2, V: 3 }[materials[owner]] ?? 0;
     for (let i = 3 * start; i < 3 * end; i++) {
       const k = 2 * index[i];
@@ -384,7 +390,15 @@ function roofBearing(feature, xy) {
   return angle;
 }
 
-export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
+export function districtRoofs(
+  xy,
+  roofs,
+  directory,
+  map,
+  repaint,
+  volumes,
+  omitted,
+) {
   const measured = new Set(roofs.measured),
     planar = new Set(roofs.planar);
   const loader = new T.TextureLoader();
@@ -448,6 +462,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
           roofs.materials,
           bearings,
           finishes,
+          omitted,
         )
           .then((geometry) => {
             if (disposed || request.signal.aborted) {
@@ -465,6 +480,16 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
           .finally(() => {
             if (pending === request) pending = null;
           });
+      }
+      if (mesh.userData.showSurface === false) {
+        requested = null;
+        if (material.map) {
+          material.map.dispose();
+          material.map = null;
+          material.color.set(0xbcbcc0);
+          material.needsUpdate = true;
+        }
+        return;
       }
       const file = name + (map.getZoom() >= 17 ? ".webp" : "-preview.webp");
       if (requested === file) return;

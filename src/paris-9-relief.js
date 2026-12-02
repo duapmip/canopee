@@ -110,19 +110,27 @@ export function createRelief(
   const forest = detail?.forest?.(models, xy, repaint);
   const meshes = [
     buildingMesh,
+    ...(detail?.monument?.(xy, repaint) ?? []),
     ...(forest ? [forest] : simpleTreeMeshes(models, xy, detail)),
   ];
   const decor = detail?.kerbs ? [detail.kerbs(xy)] : [];
+  const furniture = detail?.furniture?.(xy) ?? [];
+  decor.push(...furniture);
+  let equipment = detail?.equipment;
+  const ridge = detail?.ridges?.();
+  if (ridge) decor.push(ridge);
   const photos = detail?.photos?.(buildingMesh, xy, repaint) ?? [];
   for (const item of [...decor, ...photos]) scene.add(item);
   for (const photo of photos) {
-    photo.visible = detail.showPhotos;
+    photo.visible = photo.userData.isRoof || detail.showPhotos;
+    photo.userData.showSurface = detail.showPhotos;
     photo.userData.updateTexture?.();
   }
   const visibleRoofs = () =>
     photos.filter((m) => m.visible && m.userData.isRoof && m.geometry.index);
   for (const item of decor) item.receiveShadow = true;
   for (const mesh of meshes) {
+    mesh.userData.setPhoto?.(detail?.showPhotos);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
@@ -161,6 +169,27 @@ export function createRelief(
   // is correct for the colour pass, but would move every caster toward the sun in the shadow map.
   for (const mesh of [...meshes, ...photos, ...(ground ? [ground] : [])])
     mesh.onBeforeRender = () => restoreMapDepth?.();
+  let trial, trialKey;
+  function setTrial(value) {
+    const key = value && value.kind + value.point.join(",");
+    if (key === trialKey) return;
+    trialKey = key;
+    if (trial) {
+      scene.remove(trial);
+      trial.children.forEach((mesh) => {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      });
+    }
+    trial = value && detail.trialModel(value, xy);
+    if (trial) {
+      scene.add(trial);
+      for (const mesh of trial.children)
+        mesh.onBeforeRender = () => restoreMapDepth?.();
+    }
+    repaint();
+  }
+  setTrial(detail?.trial);
   const raycaster = new T.Raycaster();
   function updateLighting() {
     const { altitude, azimuth } = sun;
@@ -216,6 +245,15 @@ export function createRelief(
         .fromArray(options.defaultProjectionData.mainMatrix)
         .multiply(modelMatrix);
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      for (const item of furniture) {
+        const kind = item.userData.equipment;
+        item.visible =
+          map.getZoom() >= 17.5 &&
+          (equipment === kind ||
+            equipment === "tous" ||
+            (equipment === "services" && kind !== "corbeille"));
+      }
+      if (ridge) ridge.visible = map.getZoom() >= 17.1 && detail.showPhotos;
       renderer.resetState();
       // Share MapLibre's drawing buffer. In particular keep its actual high-DPI viewport.
       const canvas = map.getCanvas();
@@ -235,9 +273,19 @@ export function createRelief(
       }
       ready = true;
     },
+    setTrial,
+    setEquipment(kind) {
+      if (kind !== equipment) {
+        equipment = kind;
+        map.triggerRepaint();
+      }
+    },
     setPhotos(enabled) {
+      detail.showPhotos = enabled;
+      for (const mesh of meshes) mesh.userData.setPhoto?.(enabled);
       for (const photo of photos) {
-        photo.visible = enabled;
+        photo.visible = photo.userData.isRoof || enabled;
+        photo.userData.showSurface = enabled;
         photo.userData.updateTexture?.();
       }
       if (renderer) renderer.shadowMap.needsUpdate = true;
@@ -265,7 +313,9 @@ export function createRelief(
       )[0];
       return !hit
         ? "soleil"
-        : hit.object === buildingMesh || hit.object.userData.isRoof
+        : hit.object === buildingMesh ||
+            hit.object.userData.isRoof ||
+            hit.object.userData.monument
           ? "bâti"
           : "arbre";
     },
@@ -289,6 +339,8 @@ export function createRelief(
             (mesh.userData.isRoof && mesh.geometry.index)),
       );
       const hit = raycaster.intersectObjects([...meshes, ...panels], true)[0];
+      if (hit?.object.userData.monument)
+        return { building: true, monument: hit.object.userData.monument };
       if (hit?.object.userData.roofAt)
         return {
           building: true,
@@ -305,7 +357,9 @@ export function createRelief(
           facade: hit.object.userData.facades[Math.floor(hit.faceIndex / 2)],
         };
       if (!hit) return null;
-      return hit.object === buildingMesh || hit.object.userData.isRoof
+      return hit.object === buildingMesh ||
+        hit.object.userData.isRoof ||
+        hit.object.userData.monument
         ? { building: true }
         : {
             id:
@@ -315,6 +369,7 @@ export function createRelief(
           };
     },
     onRemove() {
+      setTrial(null);
       map.off("moveend", updateLighting);
       const materials = new Set();
       for (const mesh of [...meshes, ...decor, ...photos]) {

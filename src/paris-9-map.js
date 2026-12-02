@@ -1,6 +1,7 @@
 import * as ml from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { mountExposure } from "./paris-9-exposure.js";
 import { addMobility } from "./paris-9-mobility.js";
 import { streetSurfaces, roadLayers } from "./paris-9-streets.js";
 import { projectedTreeShadows, summerSun } from "./paris-9-trees.js";
@@ -242,6 +243,23 @@ export async function startMap(
   streetSurfaces(map, directory, readLayer, () => photoActive).catch((error) =>
     console.warn("Voirie", error),
   );
+  let equipment = "",
+    trial = null;
+  const exposure = mountExposure(
+    map,
+    directory,
+    () => {
+      mobility?.close();
+      facadePopup.remove();
+      facadeMenu.value = "";
+      aimCamera(false, 0);
+    },
+    (next, save) => {
+      trial = next;
+      relief?.setTrial(next);
+      if (save) onCamera(map.getPitch() > 2, true);
+    },
+  );
   const mobility =
     mobilityData &&
     addMobility(
@@ -408,7 +426,18 @@ export async function startMap(
         facadeSurvey,
         import("./paris-9-buildings.js"),
         import("./cadet-models.js"),
+        import("./paris-9-furniture.js"),
         import("./paris-9-forest.js"),
+        import("./paris-9-architecture.js").then(async (module) => ({
+          garnier: await module
+            .loadGarnier(directory + "maquette/")
+            .catch((error) => {
+              console.warn(error);
+              return null;
+            }),
+          caps: module.ridgeCaps,
+        })),
+        readLayer("maquette/ridge-lines.json.gz").catch(() => []),
         Promise.all([
           readLayer("maquette/walls.json.gz"),
           fetch(directory + "maquette/roofs.json").then((response) => {
@@ -428,7 +457,10 @@ export async function startMap(
             pilot,
             architecture,
             streetModels,
+            furniture,
             vegetation,
+            monuments,
+            ridges,
             district,
           ]) => {
             facadeRecord = facade.facadeRecord;
@@ -447,13 +479,16 @@ export async function startMap(
                 authors.join(", ") +
                 ".";
             }
+            const omitted = new Set(monuments.garnier?.meta.owners);
             const recovered = district?.[1].recovered ?? {};
             const volumes = {
               ...buildings,
               features: buildings.features.map((f, i) =>
-                recovered[i]
-                  ? { ...f, properties: { ...f.properties, h: recovered[i] } }
-                  : f,
+                omitted.has(i)
+                  ? { ...f, properties: { ...f.properties, h: 0 } }
+                  : recovered[i]
+                    ? { ...f, properties: { ...f.properties, h: recovered[i] } }
+                    : f,
               ),
             };
             relief = createRelief(
@@ -465,6 +500,18 @@ export async function startMap(
               [w - 0.004, s - 0.003, e + 0.004, n + 0.003],
               {
                 planIsFlat: true,
+                furniture: (xy) =>
+                  furniture.streetFurniture(
+                    mobilityData?.facilities.features ?? [],
+                    xy,
+                  ),
+                equipment,
+                trial,
+                trialModel: furniture.trialModel,
+                monument: monuments.garnier?.meshes,
+                ridges: ridges.length
+                  ? () => monuments.caps(ridges)
+                  : undefined,
                 forest: (models, xy, repaint) =>
                   vegetation.districtForest(models, xy, map, repaint),
                 kerbs: (xy) =>
@@ -476,7 +523,15 @@ export async function startMap(
                   const panels = pilot
                     ? facade.facadeMeshes(
                         xy,
-                        pilot,
+                        {
+                          ...pilot,
+                          faces: pilot.faces.filter(
+                            (f) => !omitted.has(f.building),
+                          ),
+                          grounds: pilot.grounds?.filter(
+                            (g) => !omitted.size || g.surface !== "marche",
+                          ),
+                        },
                         directory + (pilot.assetRoot ?? ""),
                         map,
                       )
@@ -485,7 +540,7 @@ export async function startMap(
                   const [walls, roofs] = district;
                   const path = directory + "maquette/";
                   return [
-                    ...architecture.districtWalls(walls, path, map),
+                    ...architecture.districtWalls(walls, path, map, omitted),
                     ...architecture.districtRoofs(
                       xy,
                       roofs,
@@ -493,6 +548,7 @@ export async function startMap(
                       map,
                       repaint,
                       volumes,
+                      omitted,
                     ),
                     ...panels,
                   ];
@@ -658,6 +714,32 @@ export async function startMap(
     mobility?.close();
     if (reliefActive && relief) {
       const hit = relief.pick(point);
+      if (hit?.monument) {
+        const box = document.createElement("div"),
+          title = document.createElement("strong"),
+          link = document.createElement("a");
+        title.textContent = "Palais Garnier";
+        link.textContent = "Modèle 3D Open Landmarks";
+        link.href = hit.monument.source;
+        link.target = "_blank";
+        link.rel = "noopener";
+        box.append(title, document.createElement("br"), link);
+        const photo = survey?.sources?.garnier;
+        if (photo) {
+          const a = document.createElement("a");
+          a.href = photo.url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent =
+            "Photographie de " + photo.author + " (" + photo.license + ")";
+          box.append(document.createElement("br"), a);
+        }
+        facadePopup
+          .setLngLat(map.unproject(point))
+          .setDOMContent(box)
+          .addTo(map);
+        return null;
+      }
       if (hit?.roof) {
         const { height, measured, planar, recovered, covering } = hit.roof;
         const box = document.createElement("div"),
@@ -721,6 +803,7 @@ export async function startMap(
     map.addLayer(fill(id, k, "#ffffff", 0), "selectedArea");
   }
   map.on("click", (event) => {
+    if (exposure.click(event)) return;
     const pick = hitAt(event.point);
     if (pick) onPick(...pick);
   });
@@ -733,7 +816,14 @@ export async function startMap(
     aimCamera,
     setShadows,
     setPhoto,
-    setMobility: mobility?.display,
+    setExposure: exposure.set,
+    restoreTrial: exposure.restore,
+    getTrial: () => trial,
+    setMobility(bus, kind, metro, moving) {
+      equipment = kind;
+      relief?.setEquipment(kind);
+      mobility?.display(bus, kind, metro, moving);
+    },
     openStop: mobility?.openStop,
   };
 }
