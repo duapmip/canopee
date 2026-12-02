@@ -102,9 +102,10 @@ def build():
                 )
                 count += len(f["openings"])
                 faces += bool(f["openings"])
+    data["examples"] = [v for v in data["examples"] if "facadeWall" not in v]
     for wall, name in [
         (44045, "Place Chavarche et Arpik Missakian"),
-        (43980, "Rue de Montholon"),
+        (19423, "Rue du Faubourg Montmartre"),
     ]:
         face = next(
             (f for f in data["faces"] if f["wall"] == wall and f["openings"]), None
@@ -113,16 +114,18 @@ def build():
             continue
         middle = local_xy([face["a"], face["b"]]).mean(axis=0)
         normal = np.array(face["normal"])
-        distance = 19
+        distance = 15
+        lift = distance * 0.48
         height = sum(face["z"]) / 2
         data["examples"].append(
             {
                 "name": name,
+                "facadeWall": wall,
                 "center": as_lonlat(middle),
                 "camera": as_lonlat(middle + normal * distance),
-                "eyeHeight": height + 8,
-                "groundTarget": as_lonlat(middle - normal * distance * height / 8),
-                "setback": 0.35,
+                "eyeHeight": height + lift,
+                "groundTarget": as_lonlat(middle - normal * distance * height / lift),
+                "setback": 0,
             }
         )
     write_json(OUTPUT / "streetviews.json.gz", data)
