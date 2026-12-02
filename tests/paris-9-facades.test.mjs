@@ -178,6 +178,21 @@ test("roof tiles contain indexed relief in metres and the Faubourg roof rises ab
       );
   }
   assert.ok(manifest.measured.includes(2389));
+  assert.ok(manifest.planar.includes(2389));
+  const pilot = manifest.groups.find((g) =>
+    g.triangleEnds.some(([, owner]) => owner === 2389),
+  );
+  const k = pilot.triangleEnds.findIndex(([, owner]) => owner === 2389);
+  const start = pilot.triangleEnds[k - 1]?.[0] ?? 0;
+  const end = pilot.triangleEnds[k][0];
+  const finishes = new Set(
+    pilot.finishes.map(([a, b, material]) => {
+      assert.ok(a >= start && b > a && b <= end);
+      return material;
+    }),
+  );
+  for (const material of [4, 5, 6, 7, 8, 10, 11])
+    assert.ok(finishes.has(material));
   assert.equal(manifest.triangles, triangles);
   assert.ok(
     highest > 23 && highest < 32,

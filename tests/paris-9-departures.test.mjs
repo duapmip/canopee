@@ -70,3 +70,74 @@ test("Every displayed Cadet platform has an operating calendar and exists in the
   }
   assert.equal(Object.keys(cadet.routes).length, 6);
 });
+
+test("A station board orders lines together and retains the timetable for a platform without a fresh prediction", async () => {
+  const { nextAtStation } = await import("../src/paris-9-board.js");
+  const now = Date.parse("2026-12-01T10:00:00+01:00");
+  const groups = [
+    ["A", "26", "Nation", "s", [36015, 36500]],
+    ["B", "43", "Nord", "s", [36080]],
+    ["C", "45", "Asie", "s", [36060]],
+  ];
+  const reports = new Map([
+    [
+      "A",
+      {
+        at: now,
+        visits: [
+          {
+            when: now + 120000,
+            route: "26",
+            live: true,
+            destination: "Nation",
+          },
+        ],
+      },
+    ],
+    [
+      "C",
+      {
+        at: now - 110000,
+        visits: [{ when: now + 1200, route: "45", live: true }],
+      },
+    ],
+  ]);
+  const rows = nextAtStation(groups, { "2026-12-01": ["s"] }, reports, now);
+  assert.deepEqual(
+    rows.map((r) => [r.route, r.live]),
+    [
+      ["45", false],
+      ["43", false],
+      ["26", true],
+    ],
+  );
+});
+test("Estimated vehicles follow their segment, bus and metro filters and the operating day across midnight", async () => {
+  const { prepareTraffic } = await import("../src/paris-9-traffic.js");
+  const p = prepareTraffic({
+    segments: [
+      [
+        [2, 48],
+        [2.001, 48],
+        [2.001, 48.001],
+      ],
+    ],
+    routes: {
+      A: { mode: "bus", label: "45" },
+      B: { mode: "metro", label: "7" },
+    },
+    dates: { "2026-12-01": ["s"] },
+    events: [
+      ["A", "s", 0, "Nord", 100, [86400]],
+      ["B", "s", 0, "Sud", 100, [86400]],
+    ],
+  });
+  const now = Date.parse("2026-12-02T00:00:50+01:00");
+  const found = p(now, "tous", true).features;
+  assert.equal(found.length, 2);
+  assert.equal(found[0].geometry.coordinates[0], 2.001);
+  assert.ok(found[0].geometry.coordinates[1] > 48);
+  assert.equal(p(now, "", true).features[0].properties.mode, "metro");
+  assert.equal(p(now, "A", false).features.length, 1);
+  assert.equal(p(now + 50000, "tous", true).features.length, 0);
+});

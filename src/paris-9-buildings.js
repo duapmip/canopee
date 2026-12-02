@@ -191,6 +191,7 @@ async function roofGeometry(
   ranges,
   materials,
   bearings,
+  finishes,
 ) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("Maillage de toiture indisponible");
@@ -230,6 +231,9 @@ async function roofGeometry(
       surface[k + 1] = bearings[owner];
     }
     start = end;
+  }
+  for (const [a, b, style] of finishes ?? []) {
+    for (let i = 3 * a; i < 3 * b; i++) surface[2 * index[i]] = style;
   }
   geometry.setAttribute("roofSurface", new T.BufferAttribute(surface, 2));
   geometry.computeVertexNormals();
@@ -272,8 +276,7 @@ function roofMaterial(grain) {
           vec2 eave=vec2(cos(vRoofSurface.y),sin(vRoofSurface.y));
           vec2 side=vec2(-eave.y,eave.x);
           if(abs(dot(n.xy,eave))>abs(dot(n.xy,side))) { vec2 old=eave; eave=side;side=-old; }
-          float gradient=dot(n.xy,side);
-          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint.xy,side)*n.z-roofPoint.z*gradient);
+          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint.xy,side));
           vec3 grain=texture2D(roofGrain,metres/3.).rgb-.5;
           float y=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
           float chroma=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
@@ -301,6 +304,24 @@ function roofMaterial(grain) {
           float lap=(1.-smoothstep(.002,.009+fwidth(course),abs(fract(course+.5)-.5)))*(1.-smoothstep(.03,.25,fwidth(course)));
           float grainValue=clay*grain.g*1.05+slate*grain.r*1.25+metal*grain.b*.56;
           diffuseColor.rgb*=1.+detailWeight*(grainValue+metal*(.22*glint-.46*raised-.16*lap));
+          // On upright edges the orthophoto sees the cap. Give these sides a matte finish.
+          float upright=1.-smoothstep(.06,.30,n.z);
+          vec3 flashing=mix(vec3(.20,.22,.23),vec3(.39,.34,.29),clay);
+          diffuseColor.rgb=mix(diffuseColor.rgb,flashing,upright*.80);
+          if(vRoofSurface.x==10.) {
+            // The inspected zinc roof has its own reconstructed dormers and chimney banks.
+            // Suppress baked shadows beneath these fittings as the time slider relights them.
+            float patina=clamp(localMean,.08,.54);
+            float joint=clamp(.19*glint-.35*raised-.12*lap,-.4,.2);
+            vec3 alloy=mix(vec3(.23,.265,.29),vec3(.39,.415,.43),patina);
+            diffuseColor.rgb=mix(diffuseColor.rgb,alloy*(1.+closeUp*(joint+grain.b*.28)),.94);
+          }
+          if(vRoofSurface.x==11.) diffuseColor.rgb=vec3(.142,.163,.186)*(1.+grain.r*.47);
+          if(vRoofSurface.x==4.) diffuseColor.rgb=mix(vec3(.067,.115,.15),vec3(.24,.34,.41),.5+.5*sin(roofPoint.z*3.));
+          if(vRoofSurface.x==5.) diffuseColor.rgb=vec3(.115,.135,.15);
+          if(vRoofSurface.x==6.) diffuseColor.rgb=vec3(.40,.42,.425);
+          if(vRoofSurface.x==7.) diffuseColor.rgb=vec3(.55,.45,.355);
+          if(vRoofSurface.x==8.) diffuseColor.rgb=vec3(.41,.19,.105);
           roofBump=detailWeight*(.055*slate*grain.r+.060*clay*grain.g+.026*metal*raised);
         #endif
       `,
@@ -345,7 +366,8 @@ function roofBearing(feature, xy) {
 }
 
 export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
-  const measured = new Set(roofs.measured);
+  const measured = new Set(roofs.measured),
+    planar = new Set(roofs.planar);
   const loader = new T.TextureLoader();
   const grain = loader.load(directory + "roof-grain.webp", () =>
     map.triggerRepaint(),
@@ -354,7 +376,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
   grain.anisotropy = 8;
   const bearings = volumes.features.map((f) => roofBearing(f, xy));
   let references = roofs.groups.length;
-  return roofs.groups.map(({ name, bounds, triangleEnds }) => {
+  return roofs.groups.map(({ name, bounds, triangleEnds, finishes }) => {
     const material = roofMaterial(grain);
     const mesh = new T.Mesh(new T.BufferGeometry(), material);
     mesh.castShadow = mesh.receiveShadow = mesh.userData.isRoof = true;
@@ -366,6 +388,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
           roofs.materials[owner]
         ],
         measured: measured.has(owner),
+        planar: planar.has(owner),
         recovered: Object.hasOwn(roofs.recovered, owner),
       };
     };
@@ -401,6 +424,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
           triangleEnds,
           roofs.materials,
           bearings,
+          finishes,
         )
           .then((geometry) => {
             if (disposed || request.signal.aborted) {

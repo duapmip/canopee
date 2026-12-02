@@ -1,4 +1,4 @@
-const parisDay = new Intl.DateTimeFormat("sv-SE", {
+export const parisDay = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Paris",
   year: "numeric",
   month: "2-digit",
@@ -13,7 +13,7 @@ const parisClock = new Intl.DateTimeFormat("fr-FR", {
 const dayMs = 86400000;
 
 // GTFS defines day zero as local noon minus 12 hours, including on DST transitions.
-function serviceEpoch(day) {
+export function serviceEpoch(day) {
   const utcNoon = Date.parse(day + "T12:00:00Z");
   const hour = Number(parisClock.format(utcNoon).slice(0, 2));
   return utcNoon - hour * 3600000;
@@ -158,78 +158,4 @@ export function mountDepartures(data, onLine) {
   selector.onchange = changeLine;
   platform.onchange = refresh;
   changeLine();
-}
-
-export async function stopDepartures(
-  box,
-  stop,
-  preferredLine,
-  pending,
-  signal,
-) {
-  const waits = document.createElement("p"),
-    selector = document.createElement("select"),
-    source = document.createElement("small");
-  waits.textContent = "Recherche des passages…";
-  box.append(waits);
-  let data;
-  try {
-    data = await pending;
-  } catch {
-    if (!signal.aborted) waits.textContent = "Horaires indisponibles";
-    return;
-  }
-  if (signal.aborted) return;
-  const ids = new Set(
-    stop.kind === "metro" ? data.stationPlatforms[stop.id] : [stop.id],
-  );
-  const groups = data.departures.filter(
-    (g) => ids.has(g[0]) && data.routes[g[1]].mode === stop.kind,
-  );
-  const choices = new Map();
-  for (const [platform, route, direction] of groups) {
-    const key = platform + "/" + route;
-    if (!choices.has(key))
-      choices.set(key, { platform, route, directions: new Set() });
-    choices.get(key).directions.add(direction);
-  }
-  if (!choices.size) {
-    waits.textContent = "Horaires indisponibles à cet arrêt";
-    return;
-  }
-  const ordered = [...choices.entries()].sort(([, a], [, b]) =>
-    data.routes[a.route].label.localeCompare(data.routes[b.route].label, "fr", {
-      numeric: true,
-    }),
-  );
-  for (const [key, c] of ordered) {
-    const route = data.routes[c.route],
-      prefix = route.mode === "metro" ? "M" : "Bus ";
-    selector.add(
-      new Option(
-        prefix + route.label + " → " + [...c.directions].join(" / "),
-        key,
-      ),
-    );
-  }
-  selector.setAttribute("aria-label", "Ligne et direction");
-  const preferred = ordered.find(([, c]) => c.route === preferredLine);
-  if (preferred) selector.value = preferred[0];
-  box.insertBefore(selector, waits);
-  box.append(source);
-  const refresh = watchPassages(
-    data,
-    () => choices.get(selector.value),
-    (rows, live, now) => {
-      waits.textContent = rows.length
-        ? rows
-            .map((v) => Math.max(0, Math.ceil((v.when - now) / 60000)) + " min")
-            .join("  ·  ")
-        : "Aucun passage annoncé";
-      source.textContent = sourceLabel(live);
-    },
-    signal,
-  );
-  selector.onchange = refresh;
-  refresh();
 }

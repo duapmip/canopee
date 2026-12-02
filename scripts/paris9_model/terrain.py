@@ -1,28 +1,31 @@
 """Prepare indexed roof meshes from 50 cm IGN surface heights over each building footprint."""
 
 import argparse
+import gzip
 import json
 import math
 import struct
-import gzip
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
+
 import numpy as np
+from common import OUTPUT, local_xy, lonlat, metric, unpack, write_json
+from heights import recover
 from PIL import Image
-from scipy.spatial import cKDTree, Delaunay, QhullError
+from provence_roof import build as provence_roof
+from roof_details import projections
+from roof_planes import cross_section, pitches, planar_mesh
+from scipy.spatial import Delaunay, QhullError, cKDTree
 from shapely import (
+    constrained_delaunay_triangles,
     contains_xy,
     covers,
-    constrained_delaunay_triangles,
     make_valid,
     polygons,
 )
-from roof_details import projections
-from heights import recover
-from common import OUTPUT, unpack, metric, lonlat, local_xy
 
 
 def read_tiles(cache):
@@ -36,7 +39,7 @@ def read_tiles(cache):
 
     def sample(xy):
         out = np.full(len(xy), np.nan)
-        for key, (ox, oy, im) in tiles.items():
+        for ox, oy, im in tiles.values():
             col = np.floor((xy[:, 0] - ox) * 2).astype(int)
             row = np.floor((oy - xy[:, 1]) * 2).astype(int)
             good = (col >= 0) & (col < im.shape[1]) & (row >= 0) & (row < im.shape[0])
@@ -54,7 +57,10 @@ def parts(geom):
             yield from parts(item)
 
 
-def sampled_mesh(poly, h, sample):
+def sampled_mesh(poly, h, sample, owner=None):
+    if owner == 2389:
+        coords, heights, faces, finishes = provence_roof(poly, h, sample)
+        return (*encode(coords, heights, faces), True, 14, True, finishes)
     # Interior samples avoid mixed roof/pavement pixels along a cadastral edge.
     w, s, e, n = poly.bounds
     gx, gy = np.meshgrid(np.arange(w + 0.55, e, 0.95), np.arange(s + 0.55, n, 0.95))
@@ -67,6 +73,15 @@ def sampled_mesh(poly, h, sample):
         & (raw < min(125, h + max(14, h * 0.65)))
     )
     observed = valid.sum() >= max(4, len(raw) * 0.40)
+    fit = pitches(poly, xy[valid], raw[valid], h) if observed else None
+    if fit is not None:
+        coords, z, triangles, baseline = planar_mesh(poly, h, fit)
+        if triangles:
+            return finish(poly, h, sample, coords, z, triangles, baseline, True)
+    if observed and fit is None:
+        section = cross_section(poly, xy[valid], raw[valid], h)
+        if section and section[2]:
+            return finish(poly, h, sample, *section, True)
     rings = []
     edge_indices = []
     count = 0
@@ -165,9 +180,34 @@ def sampled_mesh(poly, h, sample):
             allpts.extend([coords[i], coords[j]])
             heights.extend([h, h])
             triangles.extend([[i, j, idx], [j, idx + 1, idx]])
+
+    def baseline(points):
+        ids = triangulation.find_simplex(points)
+        transform = triangulation.transform[ids]
+        weights = np.einsum(
+            "ijk,ik->ij", transform[:, :2, :], points - transform[:, 2, :]
+        )
+        weights = np.column_stack([weights, 1 - weights.sum(axis=1)])
+        return np.where(
+            ids < 0, np.nan, (weights * z[triangulation.simplices[ids]]).sum(axis=1)
+        )
+
+    return finish(
+        poly,
+        h,
+        sample,
+        allpts,
+        heights,
+        triangles,
+        baseline if observed else None,
+        False,
+    )
+
+
+def finish(poly, h, sample, allpts, heights, triangles, baseline, planar):
     detail_count = 0
-    if observed:
-        for corners, bottom, cap in projections(poly, h, sample, triangulation, z):
+    if baseline is not None:
+        for corners, bottom, cap in projections(poly, h, sample, baseline):
             start = len(allpts)
             allpts.extend(corners)
             heights.extend([cap] * 4)
@@ -185,11 +225,21 @@ def sampled_mesh(poly, h, sample):
                 heights.extend([bottom[i], bottom[j], cap, cap])
                 triangles.extend([[q, q + 1, q + 2], [q, q + 2, q + 3]])
             detail_count += 1
+    return (
+        *encode(allpts, heights, triangles),
+        baseline is not None,
+        detail_count,
+        planar,
+        [],
+    )
+
+
+def encode(allpts, heights, triangles):
     arr = np.array(allpts)
     ll = np.column_stack(lonlat(arr[:, 0], arr[:, 1]))
     local = local_xy(ll)
     verts = np.rint(np.column_stack([local, heights]) * 10).astype("<i2")
-    return verts, np.asarray(triangles, dtype="<u4"), observed, detail_count
+    return verts, np.asarray(triangles, dtype="<u4")
 
 
 def tile_xy(lon, lat):
@@ -221,18 +271,18 @@ def ortho(group, cache):
         x, y = cell
         path = td / f"{x}-{y}.jpg"
         if not path.exists():
-            q = dict(
-                SERVICE="WMTS",
-                VERSION="1.0.0",
-                REQUEST="GetTile",
-                LAYER="ORTHOIMAGERY.ORTHOPHOTOS2024",
-                STYLE="normal",
-                FORMAT="image/jpeg",
-                TILEMATRIXSET="PM",
-                TILEMATRIX=19,
-                TILECOL=x,
-                TILEROW=y,
-            )
+            q = {
+                "SERVICE": "WMTS",
+                "VERSION": "1.0.0",
+                "REQUEST": "GetTile",
+                "LAYER": "ORTHOIMAGERY.ORTHOPHOTOS2024",
+                "STYLE": "normal",
+                "FORMAT": "image/jpeg",
+                "TILEMATRIXSET": "PM",
+                "TILEMATRIX": 19,
+                "TILECOL": x,
+                "TILEROW": y,
+            }
             url = "https://data.geopf.fr/wmts?" + urlencode(q)
             for attempt in range(3):
                 try:
@@ -254,12 +304,18 @@ def ortho(group, cache):
     return canvas, [*tile_ll(a, d), *tile_ll(c, b)]
 
 
-def build(cache):
+def build(cache, geometry_only=False):
     OUTPUT.mkdir(exist_ok=True)
     sample = read_tiles(cache)
     buildings = unpack("buildings.json.gz")["features"]
-    recovered, extra_walls = recover(cache, buildings, sample)
-    (cache / "additional-walls.json").write_text(json.dumps(extra_walls))
+    previous = json.loads((OUTPUT / "roofs.json").read_text()) if geometry_only else {}
+    if geometry_only:
+        recovered = {int(k): v for k, v in previous["recovered"].items()}
+    else:
+        recovered, extra_walls = recover(cache, buildings, sample)
+        (cache / "additional-walls.json").write_text(json.dumps(extra_walls))
+    planar = []
+    bounds_by_name = {g["name"]: g["bounds"] for g in previous.get("groups", [])}
     groups = defaultdict(list)
     for i, f in enumerate(buildings):
         poly = metric(f)
@@ -278,6 +334,7 @@ def build(cache):
         bbox = [180, 90, -180, -90]
         owners = []
         triangle_ends = []
+        finishes = []
         triangle_total = 0
         for owner, f in items:
             h = recovered.get(owner, f["properties"]["h"])
@@ -287,7 +344,7 @@ def build(cache):
             for p in parts(make_valid(metric(f))):
                 if p.area < 0.15:
                     continue
-                item = sampled_mesh(p, h, sample)
+                item = sampled_mesh(p, h, sample, owner)
                 if item:
                     results.append(item)
             if not results:
@@ -300,7 +357,14 @@ def build(cache):
             n_details = sum(r[3] for r in results)
             if n_details:
                 details[owner] = n_details
-            for v, idx, obs, _ in results:
+            if any(r[4] for r in results):
+                planar.append(owner)
+            tri_offset = triangle_total - sum(len(r[1]) for r in results)
+            for v, idx, _, _, _, accents in results:
+                finishes.extend(
+                    [[a + tri_offset, b + tri_offset, style] for a, b, style in accents]
+                )
+                tri_offset += len(idx)
                 vv.append(v)
                 ii.append(idx + offset)
                 offset += len(v)
@@ -318,15 +382,22 @@ def build(cache):
         (OUTPUT / (name + ".bin.gz")).write_bytes(
             gzip.compress(blob, compresslevel=5, mtime=0)
         )
-        image, bounds = ortho(bbox, cache)
-        image.thumbnail((2048, 2048))
-        image.save(OUTPUT / (name + ".webp"), quality=83, method=3)
-        image.thumbnail((256, 256))
-        image.save(OUTPUT / (name + "-preview.webp"), quality=78)
-        meta.append(dict(name=name, bounds=bounds, triangleEnds=triangle_ends))
+        if geometry_only:
+            bounds = bounds_by_name[name]
+        else:
+            image, bounds = ortho(bbox, cache)
+            image.thumbnail((2048, 2048))
+            image.save(OUTPUT / (name + ".webp"), quality=83, method=3)
+            image.thumbnail((256, 256))
+            image.save(OUTPUT / (name + "-preview.webp"), quality=78)
+        meta.append({"name": name, "bounds": bounds, "triangleEnds": triangle_ends})
+        if finishes:
+            meta[-1]["finishes"] = finishes
         total += len(index)
         print(k + 1, len(groups), len(owners), "roofs", flush=True)
     info = dict(
+        **{k: previous[k] for k in ("materials",) if k in previous},
+        planar=sorted(set(planar)),
         groups=meta,
         recovered=recovered,
         details=details,
@@ -335,9 +406,21 @@ def build(cache):
         triangles=total,
     )
     (OUTPUT / "roofs.json").write_text(json.dumps(info, separators=(",", ":")))
+    if geometry_only:
+        boundary = metric(unpack("atlas.json.gz")["boundary"])
+        walls_path = OUTPUT / "walls.json.gz"
+        walls = json.loads(gzip.decompress(walls_path.read_bytes()))
+        walls["counts"]["details"] = sum(
+            count
+            for i, count in details.items()
+            if make_valid(metric(buildings[i])).intersects(boundary)
+        )
+        write_json(walls_path, walls)
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("cache", type=Path)
-    build(a.parse_args().cache)
+    a.add_argument("--geometry-only", action="store_true")
+    args = a.parse_args()
+    build(args.cache, args.geometry_only)

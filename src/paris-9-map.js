@@ -244,7 +244,12 @@ export async function startMap(
   );
   const mobility =
     mobilityData &&
-    addMobility(map, mobilityData, () => readLayer("horaires.json.gz"));
+    addMobility(
+      map,
+      mobilityData,
+      () => readLayer("horaires.json.gz"),
+      () => readLayer("circulation.json.gz"),
+    );
   const visibility = (id, show) =>
     map.setLayoutProperty(id, "visibility", show ? "visible" : "none");
   const treeVisible = () =>
@@ -284,6 +289,7 @@ export async function startMap(
     });
   };
   function locate(feature, kind, duration) {
+    mobility?.close();
     if (facadeMenu.value) facadeMenu.value = "";
     map.stop();
     sourceData("selected", feature && kind !== "trees" ? feature : empty());
@@ -332,7 +338,7 @@ export async function startMap(
       });
       survey = data;
       for (const view of data.examples)
-        facadeMenu.add(new Option(view.name, view.name));
+        facadeMenu.add(new Option(view.name.replace(" · ", ", "), view.name));
       facadeMenu.disabled = false;
       document.getElementById("facade-credit").textContent =
         "Les vues de rue proviennent de Panoramax.";
@@ -475,6 +481,19 @@ export async function startMap(
             map.addLayer(relief, "quarterNames");
             syncShadowLayers();
             map.moveLayer("streetNames", relief.id);
+            for (const id of [
+              "metroPaths",
+              "busCasing",
+              "busLine",
+              "busStop",
+              "facilityDot",
+              "facilityMark",
+              "vehicleDots",
+              "vehicleLabels",
+              "stopRing",
+            ]) {
+              if (map.getLayer(id)) map.moveLayer(id);
+            }
           },
         )
         .catch((error) => {
@@ -606,19 +625,26 @@ export async function startMap(
     }
   }
   function hitAt(point) {
+    if (mobility?.pick(point, true)) {
+      facadePopup.remove();
+      return null;
+    }
+    mobility?.close();
     if (reliefActive && relief) {
       const hit = relief.pick(point);
       if (hit?.roof) {
-        const { height, measured, recovered, covering } = hit.roof;
+        const { height, measured, planar, recovered, covering } = hit.roof;
         const box = document.createElement("div"),
           title = document.createElement("strong"),
           text = document.createElement("p");
         title.textContent =
           "Toit · environ " + Math.round(height) + " m au-dessus du sol";
         text.textContent =
-          (measured
-            ? "Relief issu du relevé LiDAR IGN de mars 2023."
-            : "Toit plat estimé à partir de la hauteur du bâtiment.") +
+          (planar
+            ? "Pans de toiture ajustés aux hauteurs LiDAR IGN de mars 2023."
+            : measured
+              ? "Relief issu du relevé LiDAR IGN de mars 2023."
+              : "Toit plat estimé à partir de la hauteur du bâtiment.") +
           (recovered
             ? " Hauteur du mur estimée par croisement avec l’Apur."
             : "") +
@@ -682,5 +708,6 @@ export async function startMap(
     setShadows,
     setPhoto,
     setMobility: mobility?.display,
+    openStop: mobility?.openStop,
   };
 }

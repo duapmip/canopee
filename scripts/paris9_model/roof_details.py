@@ -6,7 +6,7 @@ from shapely import contains_xy
 from shapely.geometry import Polygon
 
 
-def projections(poly, h, sample, triangulation, heights):
+def projections(poly, h, sample, baseline):
     if poly.area < 14:
         return
     w, s, e, n = poly.bounds
@@ -19,19 +19,6 @@ def projections(poly, h, sample, triangulation, heights):
         return
     xy = np.column_stack([gx[inside], gy[inside]])
     roof = sample(xy)
-
-    def baseline(points):
-        ids = triangulation.find_simplex(points)
-        transform = triangulation.transform[ids]
-        weights = np.einsum(
-            "ijk,ik->ij", transform[:, :2, :], points - transform[:, 2, :]
-        )
-        weights = np.column_stack([weights, 1 - weights.sum(axis=1)])
-        return np.where(
-            ids < 0,
-            np.nan,
-            (weights * heights[triangulation.simplices[ids]]).sum(axis=1),
-        )
 
     above = roof - baseline(xy)
     mask = np.zeros(inside.shape, "uint8")

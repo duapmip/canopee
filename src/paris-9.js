@@ -86,7 +86,7 @@ $("method").onclick = (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("method").open && mobile()) panel(false);
 });
-$("legend").open = !mobile();
+$("legend").open = false;
 
 const treeName = (p) =>
   (p.name === "Erable" ? "Érable" : p.name) ||
@@ -155,6 +155,7 @@ async function init() {
       busFilter.add(new Option(route.title, route.id));
     busFilter.disabled = false;
     equipmentFilter.disabled = false;
+    $("metro-filter").disabled = $("vehicle-filter").disabled = false;
     const facilities = mobility.facilities.features;
     const count = (k) =>
       facilities.filter((f) => f.properties.kind === k).length;
@@ -175,7 +176,7 @@ async function init() {
       link.href = source.url;
       link.target = "_blank";
       link.rel = "noopener";
-      item.append(link, " · " + source.license + " · " + source.date);
+      item.append(link, ", " + source.license + ", " + source.date);
       $("source-links").append(item);
     }
   } else {
@@ -199,7 +200,7 @@ async function init() {
     );
     const link = elem(
       "a",
-      "Ombre autour de la station " + station.properties.name + " ↗",
+      "Ombre autour de la station " + station.properties.name,
       "station-link",
     );
     link.href =
@@ -236,32 +237,29 @@ async function init() {
     item.append(
       link,
       document.createTextNode(
-        " · Ville de Paris, ODbL · " + atlas.sources[id].processed.slice(0, 10),
+        ", Ville de Paris, ODbL, " + atlas.sources[id].processed.slice(0, 10),
       ),
     );
     $("source-links").append(item);
   }
   for (const [title, url] of [
-    [
-      "Bâtiments et hauteurs · IGN BD TOPO",
-      "https://geoservices.ign.fr/bdtopo",
-    ],
-    ["Photographie 2024 · IGN BD ORTHO", "https://geoservices.ign.fr/bdortho"],
+    ["Bâtiments et hauteurs, IGN BD TOPO", "https://geoservices.ign.fr/bdtopo"],
+    ["Photographie 2024, IGN BD ORTHO", "https://geoservices.ign.fr/bdortho"],
   ]) {
     const item = elem("li"),
       link = elem("a", title);
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener";
-    item.append(link, " · Licence Ouverte");
+    item.append(link, ", Licence Ouverte");
     $("source-links").append(item);
   }
   const osm = elem("li"),
-    osmLink = elem("a", "Allées piétonnes · © OpenStreetMap");
+    osmLink = elem("a", "Allées piétonnes, © OpenStreetMap");
   osmLink.href = "https://www.openstreetmap.org/copyright";
   osmLink.target = "_blank";
   osmLink.rel = "noopener";
-  osm.append(osmLink, " · ODbL · " + atlas.osmDate.slice(0, 10));
+  osm.append(osmLink, ", ODbL, " + atlas.osmDate.slice(0, 10));
   $("source-links").append(osm);
   $("numbers").replaceChildren(
     ...[
@@ -296,6 +294,13 @@ async function init() {
       else if (control.value) url.searchParams.set(key, control.value);
       else url.searchParams.delete(key);
     }
+    for (const [key, id] of [
+      ["metro", "metro-filter"],
+      ["vehicules", "vehicle-filter"],
+    ]) {
+      if ($(id).checked) url.searchParams.delete(key);
+      else url.searchParams.set(key, "0");
+    }
     if (hour !== 16) url.searchParams.set("heure", hour);
     else url.searchParams.delete("heure");
     if (url.href !== location.href)
@@ -314,6 +319,29 @@ async function init() {
     );
     return b;
   }
+  const transitPlaces = new Map();
+  if (mobility) {
+    for (const f of [
+      ...mobility.stops.features,
+      ...mobility.facilities.features.filter(
+        (f) => f.properties.kind === "metro",
+      ),
+    ]) {
+      const key = f.properties.kind + "/" + f.properties.name;
+      if (!transitPlaces.has(key)) transitPlaces.set(key, f);
+    }
+  }
+  function findStop(feature) {
+    if (feature.properties.kind === "metro") $("metro-filter").checked = true;
+    else if (
+      !busFilter.value ||
+      !feature.properties.lines?.includes(busFilter.value)
+    )
+      busFilter.value = "tous";
+    $("facade-example").value = "";
+    display();
+    map?.openStop?.(feature.properties.id, true);
+  }
   function showPlaces() {
     const q = norm($("query").value);
     const kinds = q ? ["quarters", "streets", "parks"] : [tab];
@@ -322,24 +350,40 @@ async function init() {
       entries = entries.filter(({ k, f }) => norm(nameOf(k, f)).includes(q));
     entries.sort((a, b) => sortName(nameOf(a.k, a.f), nameOf(b.k, b.f)));
     $("tabs").hidden = Boolean(q);
+    const transit = q
+      ? [...transitPlaces.values()]
+          .filter((f) => norm(f.properties.name).includes(q))
+          .sort((a, b) => sortName(a.properties.name, b.properties.name))
+      : [];
     $("search-status").textContent = q
-      ? plural(entries.length, "résultat")
+      ? plural(entries.length + transit.length, "résultat")
       : "";
     const list = $("places");
     list.replaceChildren();
+    for (const f of transit.slice(0, placeLimit)) {
+      list.append(
+        placeRow(
+          "stations",
+          f,
+          f.properties.kind === "metro" ? "Métro" : "Bus",
+          "",
+          () => findStop(f),
+        ),
+      );
+    }
     for (const { k, f } of entries.slice(0, placeLimit)) {
       const n = members[k].get(f.properties.id).length;
       list.append(
         placeRow(
           k,
           f,
-          q ? dictionary[k] : plural(n, "arbre") + " dans l’emprise",
+          q ? dictionary[k] : plural(n, "arbre"),
           q ? fmt(n) : "",
           () => select(k, f.properties.id),
         ),
       );
     }
-    if (!entries.length)
+    if (!entries.length && !transit.length)
       list.append(elem("p", "Aucun lieu trouvé dans le 9ᵉ.", "empty"));
     if (entries.length > placeLimit)
       list.append(
@@ -348,7 +392,6 @@ async function init() {
           showPlaces();
         }),
       );
-    $("examples").hidden = !!q || tab !== "quarters";
   }
 
   function showDetail() {
@@ -359,8 +402,8 @@ async function init() {
     box.replaceChildren(
       button(
         parent
-          ? "← " + nameOf(parent.kind, byId[parent.kind].get(parent.id))
-          : "← Tous les lieux",
+          ? "Retour à " + nameOf(parent.kind, byId[parent.kind].get(parent.id))
+          : "Tous les lieux",
         "back",
         () => {
           if (parent) {
@@ -372,7 +415,7 @@ async function init() {
       elem(
         "span",
         kind === "trees"
-          ? "Inventaire municipal · arbre nº " + id
+          ? "Inventaire municipal, arbre nº " + id
           : dictionary[kind],
         "group-type",
       ),
@@ -404,16 +447,12 @@ async function init() {
               profile.foliage && "feuillage " + profile.foliage.toLowerCase(),
             ]
               .filter(Boolean)
-              .join(" · "),
+              .join(", "),
             "summary-text",
           ),
         );
         if (profile.pdf) {
-          const link = elem(
-            "a",
-            "Fiche botanique de la Ville ↗",
-            "station-link",
-          );
+          const link = elem("a", "Fiche botanique de la Ville", "station-link");
           link.href = profile.pdf;
           link.target = "_blank";
           link.rel = "noopener";
@@ -444,7 +483,7 @@ async function init() {
             fmt(Math.round(2 * m.rx * 10) / 10) +
               " × " +
               fmt(Math.round(2 * m.ry * 10) / 10) +
-              " m · " +
+              " m, " +
               (m.aerial
                 ? "largeurs estimées sur une tache isolée du relevé aérien de 2021."
                 : "largeurs estimées à partir de la hauteur déclarée."),
@@ -453,11 +492,7 @@ async function init() {
         );
       }
       if (m?.asset) {
-        const link = elem(
-          "a",
-          "Voir le modèle de référence ↗",
-          "station-link",
-        );
+        const link = elem("a", "Voir le modèle de référence", "station-link");
         link.href = "https://tevy.dev/models/" + m.asset;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
@@ -467,7 +502,7 @@ async function init() {
         box.append(
           elem(
             "p",
-            "Axe d’allée cartographié le plus proche dans ce jardin · " +
+            "Axe d’allée cartographié le plus proche dans ce jardin, " +
               (p.pathMeters === 0
                 ? "moins de 1 m"
                 : "environ " + p.pathMeters + " m") +
@@ -480,7 +515,7 @@ async function init() {
           elem("h3", "Adresse de l’inventaire", "minor-title"),
           elem(
             "p",
-            [p.address, p.extra].filter(Boolean).join(" · "),
+            [p.address, p.extra].filter(Boolean).join(", "),
             "summary-text",
           ),
         );
@@ -506,7 +541,7 @@ async function init() {
       box.append(
         elem(
           "p",
-          fmt(p.area) + " m² · surface publiée par la Ville",
+          fmt(p.area) + " m², surface publiée par la Ville",
           "source-note",
         ),
       );
@@ -596,7 +631,7 @@ async function init() {
           .sort((a, b) => b[1] - a[1] || sortName(a[0], b[0]))
           .slice(0, 4)
           .map(([name, n]) => name + " (" + fmt(n) + ")")
-          .join(" · "),
+          .join(", "),
         "essences",
       ),
     );
@@ -614,7 +649,7 @@ async function init() {
         placeRow(
           "trees",
           tree,
-          "Nº " + t.id + " · " + surfaces[t.surface],
+          "Nº " + t.id + ", " + surfaces[t.surface],
           t.h ? fmt(t.h) + " m" : "",
           () => select("trees", t.id),
         ),
@@ -651,7 +686,7 @@ async function init() {
     if (mobile() && open) panel(true);
     map?.locate(f, kind, duration);
     $("explorer").scrollTop = 0;
-    $("show-panel").textContent = kind ? "Voir la fiche ↑" : "Explorer le 9ᵉ ↑";
+    $("show-panel").textContent = kind ? "Voir la fiche" : "Explorer le 9ᵉ";
     if (historyChange) storeURL(true);
   }
 
@@ -690,14 +725,19 @@ async function init() {
       $("legend-items").append(
         elem(
           "span",
-          "Photo IGN 2024 · les ombres photographiées restent fixes.",
+          "Photo IGN 2024, les ombres photographiées restent fixes.",
           "source-note",
         ),
       );
     for (const a of document.querySelectorAll("[data-station]"))
       a.href =
         "./?" + new URLSearchParams({ station: a.dataset.station, h: hour });
-    map?.setMobility?.(busFilter.value, equipmentFilter.value);
+    map?.setMobility?.(
+      busFilter.value,
+      equipmentFilter.value,
+      $("metro-filter").checked,
+      $("vehicle-filter").checked,
+    );
     map?.setPhoto(photo);
     map?.setShadows(hour, shadows);
     if (updateUrl) storeURL();
@@ -720,13 +760,15 @@ async function init() {
         ["bus", busFilter],
         ["equipements", equipmentFilter],
       ]) {
-        const value = u.get(key) ?? (key === "bus" ? "IDFM:C02244" : "");
+        const value = u.get(key) ?? (key === "bus" ? "tous" : "");
         control.value =
           !control.disabled &&
           [...control.options].some((o) => o.value === value)
             ? value
             : "";
       }
+      $("metro-filter").checked = u.get("metro") !== "0";
+      $("vehicle-filter").checked = u.get("vehicules") !== "0";
       map?.aimCamera(camera === "relief", 0);
       const h = Number(u.get("heure"));
       hour = Number.isInteger(h) && h >= 7 && h <= 21 ? h : 16;
@@ -736,9 +778,10 @@ async function init() {
         open: !!k && !initial,
         duration: initial ? 0 : 250,
       });
-      if (!k && u.get("facades") && camera === "relief")
+      if (!k && !u.has("arret") && u.get("facades") && camera === "relief")
         map?.showFacade(u.get("facades"));
       display(false);
+      if (u.get("arret")) map?.openStop?.(u.get("arret"), true);
     } finally {
       restoring = false;
     }
@@ -757,16 +800,6 @@ async function init() {
     placeLimit = 20;
     showPlaces();
   };
-  for (const [k, id, caption] of [
-    ["streets", "13900", "Les plantations du terre-plein"],
-    ["parks", "111", "Les arbres autour des allées"],
-  ]) {
-    const f = byId[k].get(id);
-    if (f)
-      $("example-links").append(
-        placeRow(k, f, caption, "", () => select(k, id)),
-      );
-  }
   function toggleExplorer(open) {
     panel(open);
     if (selection)
@@ -822,7 +855,11 @@ async function init() {
     display();
   };
   $("show-cover").onchange = () => display();
-  busFilter.onchange = equipmentFilter.onchange = () => display();
+  busFilter.onchange =
+    equipmentFilter.onchange =
+    $("metro-filter").onchange =
+    $("vehicle-filter").onchange =
+      () => display();
   $("hour").oninput = () => {
     stopPlay();
     hour = Number($("hour").value);

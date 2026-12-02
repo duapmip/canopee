@@ -132,7 +132,10 @@ with tempfile.TemporaryDirectory() as tmp:
 
 used_stops = {k[0] for k in groups}
 platforms = {
-    k: {"xy": [float(s["stop_lon"]), float(s["stop_lat"])]}
+    k: {
+        "xy": [float(s["stop_lon"]), float(s["stop_lat"])],
+        "station": s["parent_station"],
+    }
     for k, s in stops.items()
     if k in used_stops
 }
