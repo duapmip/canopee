@@ -58,9 +58,20 @@ export function prepareTraffic(data) {
           const xy = coords[j].map(
             (v, k) => coords[j - 1][k] + (v - coords[j - 1][k]) * t,
           );
+          const [from, to] = data.segmentStops?.[segment] ?? [];
           features.push({
             type: "Feature",
-            properties: { mode, label, color, route, direction },
+            properties: {
+              mode,
+              label,
+              color,
+              route,
+              direction,
+              from: data.stopNames?.[from],
+              to: data.stopNames?.[to],
+              platform: to,
+              atStop: Boolean(from && from === to),
+            },
             geometry: { type: "Point", coordinates: xy },
           });
         }
@@ -118,7 +129,11 @@ export function mountTraffic(map, load) {
     type: "symbol",
     source,
     layout: {
-      "text-field": ["get", "label"],
+      "text-field": [
+        "concat",
+        ["case", ["==", ["get", "mode"], "metro"], "M", ""],
+        ["get", "label"],
+      ],
       "text-font": ["Arial"],
       "text-size": 10,
       "text-allow-overlap": true,

@@ -42,6 +42,45 @@ export function reconstructedRoof(feature, xy, roof, directory, repaint) {
   return mesh;
 }
 
+function landmarkGround(xy, survey, directory, map) {
+  const groups = new Map();
+  for (const quad of survey.grounds || []) {
+    if (!groups.has(quad.surface))
+      groups.set(quad.surface, { pos: [], uv: [] });
+    const group = groups.get(quad.surface);
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, z] = quad.points[i];
+      group.pos.push(...xy([x, y]), z);
+      group.uv.push(...quad.uv[i]);
+    }
+  }
+  return [...groups].map(([surface, { pos, uv }]) => {
+    const ground = new T.BufferGeometry();
+    ground.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    ground.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    ground.computeVertexNormals();
+    const file = surface === "cour" ? "monument-sol-cour.webp" : "paving.webp";
+    const tex = new T.TextureLoader().load(
+      directory + (survey.assetRoot ? "" : "maquette/") + file,
+      () => map.triggerRepaint(),
+    );
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.anisotropy = 8;
+    const mesh = new T.Mesh(
+      ground,
+      new T.MeshLambertMaterial({
+        map: tex,
+        color: surface === "cour" ? 0xffffff : 0xe6e1d3,
+        side: T.DoubleSide,
+      }),
+    );
+    mesh.receiveShadow = true;
+    mesh.userData.releaseTextures = () => tex.dispose();
+    return mesh;
+  });
+}
+
 export function facadeMeshes(xy, survey, directory, map) {
   const pages = new Map();
   for (const face of survey.faces) {
@@ -65,7 +104,8 @@ export function facadeMeshes(xy, survey, directory, map) {
     }
     function quad(corners) {
       for (const i of [0, 1, 2, 0, 2, 3]) {
-        const [u, v, depth] = corners[i];
+        const [u, v, extrusion] = corners[i];
+        const depth = extrusion - v * (face.rake || 0);
         p.vertices.push(
           a[0] + u * (b[0] - a[0]) + depth * face.normal[0],
           a[1] + u * (b[1] - a[1]) + depth * face.normal[1],
@@ -111,7 +151,7 @@ export function facadeMeshes(xy, survey, directory, map) {
       }
     }
   }
-  return [...pages.entries()].map(([page, p]) => {
+  const meshes = [...pages.entries()].map(([page, p]) => {
     const geometry = new T.BufferGeometry();
     geometry.setAttribute(
       "position",
@@ -167,7 +207,7 @@ export function facadeMeshes(xy, survey, directory, map) {
         );
         full = pending;
         full.colorSpace = T.SRGBColorSpace;
-        full.anisotropy = 4;
+        full.anisotropy = 8;
       } else if (!near && full) {
         use(preview);
         full.dispose();
@@ -185,6 +225,7 @@ export function facadeMeshes(xy, survey, directory, map) {
     update();
     return panel;
   });
+  return [...meshes, ...landmarkGround(xy, survey, directory, map)];
 }
 
 export function facadeRecord(face, survey) {
@@ -192,6 +233,15 @@ export function facadeRecord(face, survey) {
     title = document.createElement("strong");
   const reconstructed = face.kind === "reconstruction";
   const descriptions = {
+    "street-photo": [
+      "Façade photographiée",
+      "Vue de rue de ce bâtiment, redressée sur le pan visible. Le calage et les limites de visibilité sont approximatifs.",
+    ],
+    monument: [
+      face.address,
+      face.method ||
+        "Photographie du monument redressée sur son volume. Les saillies sont reconstituées.",
+    ],
     estimated: [
       "Façade estimée",
       "Les ouvertures et les matériaux sont illustratifs.",
@@ -233,16 +283,33 @@ export function facadeRecord(face, survey) {
       row = document.createElement("p"),
       link = document.createElement("a");
     link.href =
+      src.url ??
       (src.viewer ?? "https://panoramax.openstreetmap.fr") +
-      "/#focus=pic&pic=" +
-      encodeURIComponent(id) +
-      "&seq=" +
-      encodeURIComponent(src.seq);
+        "/#focus=pic&pic=" +
+        encodeURIComponent(id) +
+        "&seq=" +
+        encodeURIComponent(src.seq);
     link.target = "_blank";
     link.rel = "noopener";
     link.textContent = src.author + " · " + src.date + " ↗";
     if (src.license) link.title = src.license;
     row.append(link);
+    const url =
+      src.licenseUrl ||
+      {
+        "etalab-2.0":
+          "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+        "CC-BY-SA-4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
+      }[src.license];
+    if (url) {
+      const license = document.createElement("a");
+      license.href = url;
+      license.textContent = src.license;
+      license.target = "_blank";
+      license.rel = "noopener";
+      row.append(" ", license);
+    }
     box.append(row);
   }
   return box;

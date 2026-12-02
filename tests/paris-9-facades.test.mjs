@@ -199,3 +199,42 @@ test("roof tiles contain indexed relief in metres and the Faubourg roof rises ab
     "Measured roof height in metres: " + highest,
   );
 });
+
+test("Rectified street and landmark photos retain wall coordinates, usable textures and source attribution", () => {
+  const directory = new URL(
+    "../public/data/paris-9/maquette/",
+    import.meta.url,
+  );
+  const read = (name) =>
+    JSON.parse(gunzipSync(readFileSync(new URL(name, directory))));
+  const walls = read("walls.json.gz").walls;
+  for (const name of ["streetviews.json.gz", "monuments.json.gz"]) {
+    const data = read(name);
+    assert.ok(data.examples?.length);
+    for (const f of data.faces) {
+      assert.equal(walls[f.wall][0], f.building);
+      assert.ok(
+        f.z[1] > f.z[0] &&
+          f.uv.every((v) => Number.isFinite(v) && v >= 0 && v <= 1.000001),
+      );
+      for (const id of f.photos)
+        assert.ok(data.sources[id]?.author && data.sources[id]?.license);
+      assert.ok(data.textures[f.page]);
+    }
+    for (const file of data.textures)
+      for (const asset of [file, file.replace(".webp", "-preview.webp")])
+        assert.equal(
+          readFileSync(new URL(asset, directory)).toString("ascii", 8, 12),
+          "WEBP",
+        );
+  }
+  for (const name of [
+    "roof-colors.webp",
+    "roof-normals.webp",
+    "monument-sol-cour.webp",
+  ])
+    assert.equal(
+      readFileSync(new URL(name, directory)).toString("ascii", 8, 12),
+      "WEBP",
+    );
+});

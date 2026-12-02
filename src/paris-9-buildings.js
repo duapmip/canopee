@@ -222,12 +222,21 @@ async function roofGeometry(
   );
   const surface = new Float32Array(2 * n),
     index = geometry.index.array;
+  const dome = xy([2.33173, 48.871978]);
   let start = 0;
   for (const [end, owner] of ranges) {
     const finish = { T: 1, M: 2, V: 3 }[materials[owner]] ?? 0;
     for (let i = 3 * start; i < 3 * end; i++) {
       const k = 2 * index[i];
-      surface[k] = finish;
+      const v = 3 * index[i];
+      surface[k] =
+        owner === 8141 &&
+        Math.hypot(vertices[v] - dome[0], vertices[v + 1] - dome[1]) < 17 &&
+        vertices[v + 2] > 40
+          ? 12
+          : owner === 8145
+            ? 13
+            : finish;
       surface[k + 1] = bearings[owner];
     }
     start = end;
@@ -241,15 +250,17 @@ async function roofGeometry(
   return geometry;
 }
 
-function roofMaterial(grain) {
+function roofMaterial(colors, normals, domeCenter) {
   const material = new T.MeshPhongMaterial({
     color: 0xbcbcc0,
     side: T.DoubleSide,
-    shininess: 14,
-    specular: 0x292d30,
+    shininess: 24,
+    specular: 0x4c5359,
   });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.roofGrain = { value: grain };
+    shader.uniforms.roofColors = { value: colors };
+    shader.uniforms.roofNormals = { value: normals };
+    shader.uniforms.domeCenter = { value: domeCenter };
     const varyings = "varying vec3 roofPoint; varying vec2 vRoofSurface;";
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -263,79 +274,87 @@ function roofMaterial(grain) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nuniform sampler2D roofGrain; " + varyings,
+        "#include <common>\nuniform sampler2D roofColors; uniform sampler2D roofNormals; uniform vec2 domeCenter; " +
+          varyings,
       )
       .replace(
         "#include <map_fragment>",
         `
         #include <map_fragment>
-        float roofBump=0.;
+        vec2 surfaceUv=vec2(0.), reliefXY=vec2(0.);
+        float reflectance=.32;
         #ifdef USE_MAP
           vec3 n=normalize(cross(dFdx(roofPoint),dFdy(roofPoint)));
           if(n.z<0.) n=-n;
           vec2 eave=vec2(cos(vRoofSurface.y),sin(vRoofSurface.y));
-          vec2 side=vec2(-eave.y,eave.x);
-          if(abs(dot(n.xy,eave))>abs(dot(n.xy,side))) { vec2 old=eave; eave=side;side=-old; }
-          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint.xy,side));
-          vec3 grain=texture2D(roofGrain,metres/3.).rgb-.5;
-          float y=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-          float chroma=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))-min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
-          float clay=vRoofSurface.x==1. ? 1. : (vRoofSurface.x==0. ? smoothstep(.05,.17,diffuseColor.r-diffuseColor.b) : 0.);
-          float steepFace=1.-smoothstep(.48,.91,n.z);
-          float slate=(1.-clay)*steepFace*(1.-smoothstep(.40,.64,y));
-          float metal=vRoofSurface.x==0. ? (1.-clay)*(1.-slate)*(1.-smoothstep(.085,.20,chroma)):0.;
-          float pitch=smoothstep(.04,.28,n.z);
-          float detail=pitch*(vRoofSurface.x==3. ? 0. : 1.);
-          float sheet=metres.x/.57,aa=max(fwidth(sheet),.006),edge=abs(fract(sheet+.5)-.5);
-          float raised=(1.-smoothstep(.012,.029+aa,edge))*(1.-smoothstep(.12,.75,aa));
-          float closeUp=1.-smoothstep(.12,.52,max(length(dFdx(metres)),length(dFdy(metres))));
-          float steep=1.-smoothstep(.40,.92,n.z);
-          float detailWeight=closeUp*detail;
-          // Keep the aerial footprint of skylights, vegetation and chimneys. On a
-          // steep face a few orthophoto pixels can span a whole storey.
-          float localMean=dot(textureLod(map,vMapUv,2.4).rgb,vec3(.2126,.7152,.0722));
-          float edges=clamp(y-localMean,-.11,.16);
-          vec3 slateColor=mix(vec3(.105,.128,.153),vec3(.19,.21,.23),smoothstep(.045,.28,localMean))+edges*.54;
-          vec3 zincColor=mix(vec3(.255,.277,.294),vec3(.385,.402,.410),smoothstep(.075,.52,localMean))+edges*.71;
-          diffuseColor.rgb=mix(diffuseColor.rgb,slateColor,detailWeight*slate*(.55+.33*steep));
-          diffuseColor.rgb=mix(diffuseColor.rgb,zincColor,detailWeight*metal*(.60+.23*steep));
-          float glint=1.-smoothstep(.012,.029+aa,abs(fract(sheet+.47)-.5));
-          float course=metres.y/2.5+.5*mod(floor(sheet),2.);
-          float lap=(1.-smoothstep(.002,.009+fwidth(course),abs(fract(course+.5)-.5)))*(1.-smoothstep(.03,.25,fwidth(course)));
-          float grainValue=clay*grain.g*1.05+slate*grain.r*1.25+metal*grain.b*.56;
-          diffuseColor.rgb*=1.+detailWeight*(grainValue+metal*(.22*glint-.46*raised-.16*lap));
-          // On upright edges the orthophoto sees the cap. Give these sides a matte finish.
-          float upright=1.-smoothstep(.06,.30,n.z);
-          vec3 flashing=mix(vec3(.20,.22,.23),vec3(.39,.34,.29),clay);
-          diffuseColor.rgb=mix(diffuseColor.rgb,flashing,upright*.80);
-          if(vRoofSurface.x==10.) {
-            // The inspected zinc roof has its own reconstructed dormers and chimney banks.
-            // Suppress baked shadows beneath these fittings as the time slider relights them.
-            float patina=clamp(localMean,.08,.54);
-            float joint=clamp(.19*glint-.35*raised-.12*lap,-.4,.2);
-            vec3 alloy=mix(vec3(.23,.265,.29),vec3(.39,.415,.43),patina);
-            diffuseColor.rgb=mix(diffuseColor.rgb,alloy*(1.+closeUp*(joint+grain.b*.28)),.94);
+          vec2 slope=vec2(-eave.y,eave.x);
+          if(abs(dot(n.xy,eave))>abs(dot(n.xy,slope))) { vec2 old=eave; eave=slope;slope=-old; }
+          // Tangential distance preserves slate size even on a steep mansard.
+          vec3 uphill=normalize(vec3(slope*max(n.z,.001),-dot(n.xy,slope)));
+          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint,uphill));
+          float pixel=max(length(dFdx(metres)),length(dFdy(metres)));
+          float detail=(1.-smoothstep(.07,.55,pixel))*smoothstep(.04,.22,n.z);
+          float finish=vRoofSurface.x;
+          vec3 aerial=diffuseColor.rgb;
+          vec3 base=textureLod(map,vMapUv,3.8).rgb;
+          float y=dot(base,vec3(.2126,.7152,.0722));
+          float clay=float(finish==1. || (finish==0. && base.r-base.b>.095));
+          float slate=float(finish==11. || (finish==0. && n.z<.83 && y<.39 && clay<.5));
+          float metal=float(finish==10. || finish==13. || (finish==0. && clay+slate<.5 && max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b))<.15));
+          vec2 tile=clay>.5 ? vec2(0,1) : vec2(slate,0);
+          surfaceUv=metres/(clay>.5 ? 2.45 : (slate>.5 ? 2.8 : 2.28));
+          // Explicit derivatives avoid mip discontinuities at the tile boundaries.
+          vec2 uv=.5*(tile+.002+fract(surfaceUv)*.996);
+          vec2 dx=.498*dFdx(surfaceUv),dy=.498*dFdy(surfaceUv);
+          vec3 swatch=textureGrad(roofColors,uv,dx,dy).rgb;
+          vec3 packedSurface=textureGrad(roofNormals,uv,dx,dy).rgb;
+          float weight=detail*max(metal,max(slate,clay));
+          float contrast=clamp(dot(aerial-base,vec3(.2126,.7152,.0722)),-.12,.18);
+          vec3 finishColor=swatch*(.85+.48*y)+contrast*.48;
+          if(finish==10. || finish==11.) finishColor=swatch*(.93+.26*y);
+          if(finish==13.) {
+            // The broad zinc counter-slopes of the foyer and the side pavilions
+            // have local copper patina, visible in the orthophoto.
+            finishColor=mix(swatch*(.78+.49*y),vec3(.18,.31,.28),smoothstep(.005,.07,base.g-base.r)*.8);
+            weight=max(weight,.78*smoothstep(.04,.22,n.z));
           }
-          if(vRoofSurface.x==11.) diffuseColor.rgb=vec3(.142,.163,.186)*(1.+grain.r*.47);
-          if(vRoofSurface.x==4.) diffuseColor.rgb=mix(vec3(.067,.115,.15),vec3(.24,.34,.41),.5+.5*sin(roofPoint.z*3.));
-          if(vRoofSurface.x==5.) diffuseColor.rgb=vec3(.115,.135,.15);
-          if(vRoofSurface.x==6.) diffuseColor.rgb=vec3(.40,.42,.425);
-          if(vRoofSurface.x==7.) diffuseColor.rgb=vec3(.55,.45,.355);
-          if(vRoofSurface.x==8.) diffuseColor.rgb=vec3(.41,.19,.105);
-          roofBump=detailWeight*(.055*slate*grain.r+.060*clay*grain.g+.026*metal*raised);
+          diffuseColor.rgb=mix(aerial,finishColor,weight*.90);
+          reliefXY=(packedSurface.rg*2.-1.)*weight*.84;
+          reflectance=mix(.22,(1.-packedSurface.b)*(metal>.5 ? 1.15 : .55),weight);
+          if(finish==12.) {
+            vec2 radial=roofPoint.xy-domeCenter;
+            float angle=atan(radial.y,radial.x)/6.2831853;
+            float rib=abs(fract(angle*32.+.5)-.5);
+            float aa=max(.009,fwidth(angle*32.));
+            float joint=(1.-smoothstep(.015,.048+aa,rib))*(1.-smoothstep(.12,.48,aa));
+            vec3 copper=mix(vec3(.095,.21,.205),vec3(.27,.40,.34),clamp(y*1.35,0.,1.));
+            diffuseColor.rgb=mix(aerial,copper*(1.+.22*(swatch.g-.38)-.22*joint),detail*.78);
+            reflectance=.34;
+          }
+          if(finish==4.) diffuseColor.rgb=mix(vec3(.067,.115,.15),vec3(.24,.34,.41),.5+.5*sin(roofPoint.z*3.));
+          if(finish==5.) diffuseColor.rgb=vec3(.115,.135,.15);
+          if(finish==6.) diffuseColor.rgb=vec3(.40,.42,.425);
+          if(finish==7.) diffuseColor.rgb=vec3(.55,.45,.355);
+          if(finish==8.) diffuseColor.rgb=vec3(.41,.19,.105);
         #endif
       `,
+      )
+      .replace(
+        "#include <specularmap_fragment>",
+        "#include <specularmap_fragment>\nspecularStrength*=reflectance;",
       )
       .replace(
         "#include <normal_fragment_maps>",
         `
         #include <normal_fragment_maps>
         vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
-        vec3 faceNormal=normalize(cross(sx,sy));
-        normal=normalize(mix(normal,faceNormal*sign(dot(faceNormal,normal)),.24));
-        vec3 s=cross(sy,normal),t=cross(normal,sx);
-        float det=dot(sx,s);
-        if(abs(det)>1e-8) normal=normalize(abs(det)*normal-sign(det)*(dFdx(roofBump)*s+dFdy(roofBump)*t));
+        vec3 flatN=normalize(cross(sx,sy));
+        normal=normalize(mix(normal,flatN*sign(dot(flatN,normal)),.24));
+        vec3 t0=cross(sy,normal),t1=cross(normal,sx);
+        vec2 ds=dFdx(surfaceUv),dt=dFdy(surfaceUv);
+        vec3 tangent=t0*ds.x+t1*dt.x,bitangent=t0*ds.y+t1*dt.y;
+        float len=max(dot(tangent,tangent),dot(bitangent,bitangent));
+        if(len>1e-14) normal=normalize(normal*sqrt(max(.02,1.-dot(reliefXY,reliefXY)))+(tangent*reliefXY.x+bitangent*reliefXY.y)*inversesqrt(len));
       `,
       );
   };
@@ -369,15 +388,19 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
   const measured = new Set(roofs.measured),
     planar = new Set(roofs.planar);
   const loader = new T.TextureLoader();
-  const grain = loader.load(directory + "roof-grain.webp", () =>
-    map.triggerRepaint(),
-  );
-  grain.wrapS = grain.wrapT = T.RepeatWrapping;
-  grain.anisotropy = 8;
+  function texture(file) {
+    const tex = loader.load(directory + file, () => map.triggerRepaint());
+    tex.anisotropy = 8;
+    return tex;
+  }
+  const colors = texture("roof-colors.webp"),
+    normals = texture("roof-normals.webp");
+  colors.colorSpace = T.SRGBColorSpace;
+  const domeCenter = new T.Vector2(...xy([2.33173, 48.871978]));
   const bearings = volumes.features.map((f) => roofBearing(f, xy));
   let references = roofs.groups.length;
   return roofs.groups.map(({ name, bounds, triangleEnds, finishes }) => {
-    const material = roofMaterial(grain);
+    const material = roofMaterial(colors, normals, domeCenter);
     const mesh = new T.Mesh(new T.BufferGeometry(), material);
     mesh.castShadow = mesh.receiveShadow = mesh.userData.isRoof = true;
     mesh.userData.roofAt = (triangle, height) => {
@@ -454,7 +477,7 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
             return;
           }
           texture.colorSpace = T.SRGBColorSpace;
-          texture.anisotropy = 4;
+          texture.anisotropy = 8;
           material.map?.dispose();
           material.map = texture;
           material.color.set(0xffffff);
@@ -470,7 +493,10 @@ export function districtRoofs(xy, roofs, directory, map, repaint, volumes) {
     mesh.userData.updateTexture = update;
     mesh.userData.releaseTextures = () => {
       disposed = true;
-      if (--references === 0) grain.dispose();
+      if (--references === 0) {
+        colors.dispose();
+        normals.dispose();
+      }
       pending?.abort();
       map.off("moveend", update);
       material.map?.dispose();

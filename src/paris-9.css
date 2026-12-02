@@ -1060,3 +1060,199 @@ select:focus-visible {
     visibility: hidden;
   }
 }
+#station-card {
+  color: #192f3b;
+  width: min(342px, calc(100% - 76px));
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 10px 40px #182f3e30;
+}
+#station-content h2 {
+  font-size: 27px;
+  color: #162f3d;
+  line-height: 1.04;
+  margin: 5px 25px 3px 0;
+}
+#station-content .stop-kind {
+  color: #45606b;
+  margin: 0;
+  font-size: 12px;
+}
+.stop-location {
+  margin: 0 0 12px;
+  color: #4e626c;
+  font-size: 14px;
+}
+.board-controls {
+  align-items: center;
+  margin: 10px 0 12px;
+}
+.line-choices,
+.nearby-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.line-choice {
+  padding: 3px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #324851;
+}
+button.line-choice[aria-pressed="true"] {
+  background: #e8eef2;
+  box-shadow: 0 0 0 1px #597482;
+}
+.line-choice:first-child:not(:has(b)) {
+  padding: 5px 8px;
+}
+.route-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 25px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  box-shadow: none;
+  border-radius: 4px;
+  font:
+    700 13px/1 Arial,
+    sans-serif;
+}
+.route-badge.metro {
+  border-radius: 50px;
+  min-width: 21px;
+}
+.board-filter {
+  max-width: 100%;
+  background: #eef2f5;
+  color: #2d4858;
+}
+.board-filter[hidden] {
+  display: none;
+}
+.next-visit {
+  background: #eaf1f5;
+  color: #122d3c;
+  border-radius: 12px;
+  padding: 14px 15px;
+}
+.next-visit .visit-kicker,
+.next-visit .visit-source {
+  color: #3f5865;
+}
+.next-visit .visit-wait {
+  font-size: 37px;
+  color: #182f3e;
+}
+.visit-info {
+  align-items: center;
+  line-height: 1.22;
+}
+.visit-destination {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.visit-source {
+  font-size: 12px;
+  color: #536572;
+}
+.visit-source.is-live {
+  color: #13604d;
+}
+.visit-source.is-live:before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #248565;
+  vertical-align: 1px;
+  margin-right: 5px;
+}
+.later-heading {
+  grid-column: 1/-1;
+  color: #536572;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 2px 0 6px;
+}
+.later-visit {
+  padding: 6px 3px;
+}
+.nearby-stops {
+  margin-top: 12px;
+}
+.nearby-stops summary,
+.vehicle-card button {
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #214c69;
+}
+.nearby-stops summary {
+  font-weight: 600;
+  font-size: 13px;
+  list-style: none;
+  padding: 7px 0;
+}
+.nearby-stops summary::-webkit-details-marker {
+  display: none;
+}
+.nearby-stop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  text-align: left;
+  width: 100%;
+  background: #f1f5f7;
+  border-radius: 9px;
+  padding: 8px 10px;
+  margin-top: 5px;
+  color: #243f4e;
+}
+.nearby-location {
+  font-size: 13px;
+}
+.nearby-direction {
+  width: 100%;
+  font-size: 12px;
+  color: #46606e;
+}
+.vehicle-card {
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+  padding: 4px;
+}
+.vehicle-card strong {
+  font-size: 19px;
+  color: #1d3542;
+}
+.vehicle-card div {
+  display: grid;
+  margin-top: 5px;
+}
+.vehicle-card small {
+  font-size: 11px;
+  color: #536672;
+}
+.vehicle-card button {
+  margin: 4px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #e6eff4;
+}
+@media (max-width: 740px) {
+  #station-card {
+    width: auto;
+    padding: 16px 18px;
+    max-height: 53dvh;
+  }
+}

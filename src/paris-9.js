@@ -748,7 +748,7 @@ async function init() {
       const u = new URLSearchParams(location.search);
       if (!u.size) {
         u.set("vue", "relief");
-        u.set("facades", "Faubourg-Montmartre");
+        u.set("facades", "Palais Garnier");
       }
       stopPlay();
       camera = u.get("vue") === "relief" ? "relief" : "plan";

@@ -11,15 +11,12 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from shapely import line_merge, set_precision, union_all
+from shapely import STRtree, line_merge, set_precision, union_all
 from shapely.geometry import LineString, Point, mapping, shape
 
 out = Path(__file__).resolve().parents[1] / "public/data/paris-9"
-boundary = shape(
-    json.loads(gzip.decompress((out / "atlas.json.gz").read_bytes()))["boundary"][
-        "geometry"
-    ]
-)
+atlas = json.loads(gzip.decompress((out / "atlas.json.gz").read_bytes()))
+boundary = shape(atlas["boundary"]["geometry"])
 west, south, east, north = boundary.bounds
 IDFM = "data.iledefrance-mobilites.fr"
 PARIS = "opendata.paris.fr"
@@ -148,6 +145,25 @@ for r in data["stops"]:
     if r["id"] not in props["lines"]:
         props["lines"].append(r["id"])
         props["labels"].append(r["shortname"])
+
+
+def label_streets(stops, streets):
+    # The nearest named carriageway provides a street reference, not a postal address.
+    from shapely.affinity import scale
+
+    def metres(geom):
+        return scale(geom, xfact=73100, yfact=111200, origin=(0, 0))
+
+    roads = [metres(shape(f["geometry"])) for f in streets]
+    index = STRtree(roads)
+    for stop in stops:
+        pos = metres(shape(stop["geometry"]))
+        i = index.nearest(pos)
+        if pos.distance(roads[i]) <= 24:
+            stop["properties"]["street"] = streets[i]["properties"]["name"]
+
+
+label_streets(stops.values(), atlas["streets"])
 
 facilities = []
 for r in data["water"]:

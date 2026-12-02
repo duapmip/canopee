@@ -109,6 +109,7 @@ test("A station board orders lines together and retains the timetable for a plat
       ["45", false],
       ["43", false],
       ["26", true],
+      ["26", false],
     ],
   );
 });
@@ -122,6 +123,8 @@ test("Estimated vehicles follow their segment, bus and metro filters and the ope
         [2.001, 48.001],
       ],
     ],
+    segmentStops: [["origin", "next"]],
+    stopNames: { origin: "Cadet", next: "Le Peletier" },
     routes: {
       A: { mode: "bus", label: "45" },
       B: { mode: "metro", label: "7" },
@@ -135,6 +138,15 @@ test("Estimated vehicles follow their segment, bus and metro filters and the ope
   const now = Date.parse("2026-12-02T00:00:50+01:00");
   const found = p(now, "tous", true).features;
   assert.equal(found.length, 2);
+  assert.deepEqual(
+    [
+      found[0].properties.from,
+      found[0].properties.to,
+      found[0].properties.platform,
+      found[0].properties.atStop,
+    ],
+    ["Cadet", "Le Peletier", "next", false],
+  );
   assert.equal(found[0].geometry.coordinates[0], 2.001);
   assert.ok(found[0].geometry.coordinates[1] > 48);
   assert.equal(p(now, "", true).features[0].properties.mode, "metro");
@@ -147,6 +159,8 @@ test("An estimated train stays on the platform throughout its GTFS dwell", async
   const point = [2.343, 48.876];
   const vehicles = prepareTraffic({
     segments: [[point, point]],
+    segmentStops: [["cadet", "cadet"]],
+    stopNames: { cadet: "Cadet" },
     routes: { R: { mode: "metro", label: "7" } },
     dates: { "2026-12-01": ["s"] },
     events: [["R", "s", 0, "Villejuif", 25, [36000]]],
@@ -156,5 +170,35 @@ test("An estimated train stays on the platform throughout its GTFS dwell", async
     vehicles(now, "", true).features[0].geometry.coordinates,
     point,
   );
+  assert.equal(vehicles(now, "", true).features[0].properties.atStop, true);
   assert.equal(vehicles(now + 10000, "", true).features.length, 0);
+});
+
+test("Cadet boards use the clicked pole or station entrance, including every served métro platform", async () => {
+  const { departuresForStop } = await import("../src/paris-9-board.js");
+  const table = JSON.parse(
+    gunzipSync(
+      readFileSync(
+        new URL("../public/data/paris-9/horaires.json.gz", import.meta.url),
+      ),
+    ),
+  );
+  const routes = (kind, id) =>
+    [
+      ...new Set(
+        departuresForStop(table, { kind, id }).map(
+          (g) => table.routes[g[1]].label,
+        ),
+      ),
+    ].sort();
+  assert.deepEqual(routes("bus", "IDFM:8421"), ["45"]);
+  assert.deepEqual(routes("bus", "IDFM:26762"), ["26", "43"]);
+  assert.deepEqual(routes("metro", "50148093"), ["7"]);
+  assert.ok(
+    new Set(
+      departuresForStop(table, { kind: "metro", id: "50148093" }).map(
+        (g) => g[0],
+      ),
+    ).size >= 2,
+  );
 });

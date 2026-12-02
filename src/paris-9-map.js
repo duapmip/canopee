@@ -304,9 +304,28 @@ export async function startMap(
   const facadeToggle = document.getElementById("show-facades");
   facadeToggle.onchange = () => relief?.setPhotos(facadeToggle.checked);
   let survey, facadeRecord;
-  const facadeSurvey = readLayer("maquette/panels.json.gz")
-    .catch(() => readLayer("facades.json.gz"))
-    .then((data) => {
+  const facadeSurvey = Promise.all([
+    readLayer("maquette/panels.json.gz").catch(() =>
+      readLayer("facades.json.gz"),
+    ),
+    readLayer("maquette/monuments.json.gz").catch(() => null),
+    readLayer("maquette/streetviews.json.gz").catch(() => null),
+  ])
+    .then(([data, monuments, streetviews]) => {
+      for (const extra of [monuments, streetviews].filter(Boolean)) {
+        const offset = data.textures.length;
+        data.faces.push(
+          ...extra.faces.map((f) => ({ ...f, page: f.page + offset })),
+        );
+        data.textures.push(
+          ...extra.textures.map((name) =>
+            data.assetRoot ? name : "maquette/" + name,
+          ),
+        );
+        Object.assign(data.sources, extra.sources);
+        if (extra.grounds) data.grounds = extra.grounds;
+        if (extra.examples) data.examples.unshift(...extra.examples);
+      }
       for (const [id, name, east, north] of [
         ["223427", "Platanes · avenue Trudaine", 26.5, 11.8],
         ["212055", "Micocouliers · place Pigalle", 28.4, 6],
@@ -353,6 +372,7 @@ export async function startMap(
     const data = await facadeSurvey;
     const v = data?.examples.find((v) => v.name === name);
     if (!v) return;
+    mobility?.close();
     document.body.classList.remove("panel-open");
     document.getElementById("legend").open = false;
     facadeMenu.value = name;
@@ -423,7 +443,9 @@ export async function startMap(
                 ...new Set(Object.values(survey.sources).map((s) => s.author)),
               ].sort();
               document.getElementById("facade-credit").textContent =
-                "Vues de rue Panoramax © " + authors.join(", ") + ".";
+                "Vues de rue et photographies des monuments © " +
+                authors.join(", ") +
+                ".";
             }
             const recovered = district?.[1].recovered ?? {};
             const volumes = {
@@ -485,12 +507,16 @@ export async function startMap(
               "metroPaths",
               "busCasing",
               "busLine",
+              "busRouteNumbers",
               "busStop",
               "facilityDot",
               "facilityMark",
+              "busStopNames",
+              "metroStopNames",
               "vehicleDots",
               "vehicleLabels",
               "stopRing",
+              "selectedStopName",
             ]) {
               if (map.getLayer(id)) map.moveLayer(id);
             }

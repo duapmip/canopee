@@ -1,0 +1,350 @@
+"""Rectify the observable part of each street elevation from its own Panoramax camera."""
+
+import concurrent.futures
+import json
+from collections import defaultdict
+from pathlib import Path
+from urllib.request import urlopen
+
+import cv2
+import numpy as np
+from common import OUTPUT, metric, project, unpack, write_json
+from elevations import rectify
+from PIL import Image
+from publish import as_lonlat, source
+from scipy.spatial import cKDTree
+from shapely import STRtree, make_valid
+from shapely.geometry import LineString
+
+
+def prepare(cache, fill_gaps=False):
+    cv2.setNumThreads(1)
+    data = unpack("maquette/walls.json.gz")
+    cams = json.loads((cache / "cameras.json").read_text())
+    camera_xy = np.column_stack(project(*np.asarray([c[1:3] for c in cams]).T))
+    tree = cKDTree(camera_xy)
+    buildings = [make_valid(metric(f)) for f in unpack("buildings.json.gz")["features"]]
+    footprints = STRtree(buildings)
+    boundary = metric(unpack("atlas.json.gz")["boundary"])
+    district = set(footprints.query(boundary, predicate="intersects"))
+    own = set(data["authored"])
+    if fill_gaps:
+        own.update(
+            int(p.stem.split("-")[0]) for p in (cache / "portraits").glob("*.json")
+        )
+    order = defaultdict(list)
+    for i, wall in enumerate(data["walls"]):
+        owner, x1, y1, x2, y2, lo, hi, court = wall[:8]
+        if i in own or owner not in district or court or hi - lo < 55 or lo > 35:
+            continue
+        a, b = np.array([x1, y1]) / 10, np.array([x2, y2]) / 10
+        length = np.linalg.norm(b - a)
+        if length < 3.6:
+            continue
+        coords = np.array([project(*as_lonlat(p)) for p in (a, b)])
+        mid = coords.mean(axis=0)
+        delta = coords[1] - coords[0]
+        normal = np.array([delta[1], -delta[0]]) / np.linalg.norm(delta)
+        ks = tree.query_ball_point(mid, 62)
+        if not ks:
+            continue
+        ks = np.array(ks)
+        v = camera_xy[ks] - mid
+        distance = np.maximum(0.1, np.linalg.norm(v, axis=1))
+        incidence = v @ normal / distance
+        heading = np.radians([cams[k][3] for k in ks])
+        fov = np.array([cams[k][4] for k in ks])
+        forwards = np.c_[np.sin(heading), np.cos(heading)]
+        towards = (-v * forwards).sum(axis=1) / distance
+        good = (
+            (distance > 4)
+            & (incidence > (0.31 if fill_gaps else 0.52))
+            & (
+                (fov > 300)
+                | (towards > np.cos(np.radians(fov * (0.49 if fill_gaps else 0.37))))
+            )
+        )
+        scores = (
+            (distance + 6)
+            / (incidence.clip(0.1, 1) ** 2)
+            * np.where(fov > 300, 0.67, 1.0)
+        )
+        accepted = []
+        for k in ks[good][np.argsort(scores[good])]:
+            if any(
+                np.linalg.norm(camera_xy[k] - camera_xy[last]) < 3 for last in accepted
+            ):
+                continue
+            visible = True
+            for u in (0.27, 0.50, 0.73) if fill_gaps else (0.12, 0.5, 0.88):
+                pt = coords[0] + u * delta
+                ray = LineString([pt + normal * 0.38, camera_xy[k]])
+                if any(
+                    j != owner for j in footprints.query(ray, predicate="intersects")
+                ):
+                    visible = False
+                    break
+            if not visible:
+                continue
+            order[int(k)].append((i, len(accepted), coords))
+            accepted.append(k)
+            if len(accepted) == (3 if fill_gaps else 2):
+                break
+    print(
+        "Cameras",
+        len(order),
+        "candidate walls",
+        len({f[0] for v in order.values() for f in v}),
+        flush=True,
+    )
+    dest = cache / "portraits"
+    dest.mkdir(exist_ok=True)
+
+    def capture(item):
+        k, targets = item
+        c = cams[k]
+        url = c[-1]
+        if c[4] > 300:
+            try:
+                meta = json.load(
+                    urlopen(
+                        f"https://api.panoramax.xyz/api/collections/{c[9]}/items/{c[0]}",
+                        timeout=10,
+                    )
+                )
+                url = meta["assets"].get("hd", meta["assets"]["sd"])["href"]
+            except (OSError, ValueError, KeyError):
+                pass
+        try:
+            with urlopen(url, timeout=12) as res:
+                photo = cv2.imdecode(
+                    np.frombuffer(res.read(), "u1"),
+                    cv2.IMREAD_REDUCED_COLOR_2 if c[4] > 300 else cv2.IMREAD_COLOR,
+                )
+            if photo is None:
+                return
+        except (OSError, ValueError):
+            return
+        for i, priority, (a, b) in targets:
+            f = data["walls"][i]
+            lo = max(3.0, f[5] / 10)
+            hi = f[6] / 10
+            if hi - lo < 3:
+                continue
+            im, valid = rectify(c, a, b, lo, hi, photo, 28)
+            h, w = valid.shape
+            # Keep full rectangular strips within the camera frustum. Trim the skyline,
+            # foliage, washed-out frames and asphalt instead of stretching them onto a wall.
+            blue, green, red = im.astype("float32").transpose(2, 0, 1)
+            sky = (blue > red * 1.14) & (blue > green * 1.06) & (blue > 128)
+            leaves = (green > red * 1.14) & (green > blue * 1.10)
+            valid &= ~(sky | leaves | ((im.min(2) > 230) & (np.ptp(im, axis=2) < 14)))
+            best = None
+            for left, right in [
+                (0.01, 0.99),
+                (0.05, 0.95),
+                (0.12, 0.88),
+                (0.02, 0.69),
+                (0.31, 0.98),
+                (0.22, 0.78),
+            ]:
+                x0, x1 = round(w * left), round(w * right)
+                row = valid[:, x0:x1].mean(axis=1)
+                row = cv2.blur(row.reshape(-1, 1), (1, max(3, h // 24))).ravel() > 0.91
+                for run in np.split(
+                    np.flatnonzero(row),
+                    np.flatnonzero(np.diff(np.flatnonzero(row)) > 1) + 1,
+                ):
+                    if len(run) < max(18, h * 0.19):
+                        continue
+                    y0, y1 = int(run[0]), int(run[-1] + 1)
+                    patch = im[y0:y1, x0:x1]
+                    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+                    if (
+                        gray.std() < 20
+                        or np.mean(abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0))) < 12
+                    ):
+                        continue
+                    score = (x1 - x0) * (y1 - y0) / (h * w)
+                    if score > 0.22 and (not best or score > best[0]):
+                        best = (score, x0, y0, x1, y1)
+            if not best:
+                continue
+            quality, x0, y0, x1, y1 = best
+            p = dest / f"{i}-{priority}"
+            cv2.imwrite(
+                str(p) + ".webp", im[y0:y1, x0:x1], [cv2.IMWRITE_WEBP_QUALITY, 88]
+            )
+            p.with_suffix(".json").write_text(
+                json.dumps(
+                    [
+                        k,
+                        quality,
+                        0.025 + 0.95 * x0 / (w - 1),
+                        0.025 + 0.95 * (x1 - 1) / (w - 1),
+                        hi - 0.2 - (hi - 0.2 - lo - 0.35) * (y1 - 1) / (h - 1),
+                        hi - 0.2 - (hi - 0.2 - lo - 0.35) * y0 / (h - 1),
+                    ]
+                )
+            )
+
+    with concurrent.futures.ThreadPoolExecutor(12) as pool:
+        for i, _ in enumerate(pool.map(capture, order.items())):
+            if i % 150 == 0:
+                print("camera", i, flush=True)
+    pack(cache, data, cams)
+
+
+def alignment(im):
+    gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    if w < 86 or h < 73:
+        return 0
+    detector = cv2.createLineSegmentDetector(cv2.LSD_REFINE_NONE)
+    lines = detector.detect(gray)[0]
+    if lines is None:
+        return 0
+    a = lines.reshape(-1, 4)[:, 2:] - lines.reshape(-1, 4)[:, :2]
+    length = np.linalg.norm(a, axis=1)
+    angle = np.rad2deg(np.arctan2(np.abs(a[:, 1]), np.abs(a[:, 0])))
+    # At least two distinct window jambs and two level mouldings or lintels.
+    horizontal = (angle < 8) & (length > max(12, 0.075 * w))
+    vertical = (angle > 82) & (length > max(12, 0.09 * h))
+    if horizontal.sum() < 3 or vertical.sum() < 3:
+        return 0
+    keep = length > 12
+    aligned = length[horizontal | vertical].sum() / max(1, length[keep].sum())
+    hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+    foliage = (hsv[:, :, 0] >= 24) & (hsv[:, :, 0] <= 82) & (hsv[:, :, 1] > 60)
+    if foliage.mean() > 0.20 or aligned < 0.38:
+        return 0
+    return min(1, float(aligned))
+
+
+def pack(cache, data, cams):
+    best = {}
+    for path in (cache / "portraits").glob("*.json"):
+        i, rank = map(int, path.stem.split("-"))
+        sample = json.loads(path.read_text())
+        confidence = alignment(cv2.imread(str(path.with_suffix(".webp"))))
+        if not confidence:
+            continue
+        score = sample[1] * (1 - 0.09 * rank) * confidence
+        if i not in best or score > best[i][0]:
+            best[i] = score, path, sample
+    faces = []
+    textures = []
+    sources = {}
+    x = y = row = 0
+    canvas = None
+    size = 2048
+
+    def save():
+        if canvas is None:
+            return
+        out = OUTPUT / textures[-1]
+        canvas.save(out, quality=87, method=4)
+        canvas.resize((256, 256), Image.Resampling.LANCZOS).save(
+            out.with_name(out.stem + "-preview.webp"), quality=78
+        )
+
+    walls = data["walls"]
+    # Pack nearby buildings together to bound HD texture downloads to the current view.
+    for i, (_, path, (k, coverage, l, r, lo, hi)) in sorted(
+        best.items(),
+        key=lambda item: (
+            walls[item[0]][1] // 1800,
+            walls[item[0]][2] // 1800,
+            item[0],
+        ),
+    ):
+        im = Image.open(path.with_suffix(".webp")).convert("RGB")
+        w, h = im.size
+        if canvas is None or x + w + 4 > size:
+            if canvas is not None:
+                y += row
+            row = x = 0
+        if canvas is None or y + h + 4 > size:
+            save()
+            textures.append(f"streetview-{len(textures):02}.webp")
+            canvas = Image.new("RGB", (size, size))
+            x = y = row = 0
+        canvas.paste(
+            Image.fromarray(
+                np.pad(np.array(im), ((2, 2), (2, 2), (0, 0)), mode="edge")
+            ),
+            (x, y),
+        )
+        f = walls[i]
+        a, b = np.array(f[1:3]) / 10, np.array(f[3:5]) / 10
+        d = b - a
+        n = np.array([d[1], -d[0]]) / np.linalg.norm(d)
+        shot = cams[k][0]
+        sources[shot] = source(cams[k])
+        faces.append(
+            {
+                "kind": "street-photo",
+                "building": f[0],
+                "wall": i,
+                "a": as_lonlat(a + l * d + n * 0.145),
+                "b": as_lonlat(a + r * d + n * 0.145),
+                "normal": n.round(5).tolist(),
+                "z": [round(lo, 2), round(hi, 2)],
+                "photos": [shot],
+                "page": len(textures) - 1,
+                "openings": [],
+                "uv": [
+                    (x + 2.5) / size,
+                    1 - (y + h + 1.5) / size,
+                    (x + w + 1.5) / size,
+                    1 - (y + 2.5) / size,
+                ],
+            }
+        )
+        x += w + 4
+        row = max(row, h + 4)
+    save()
+    examples = []
+    for wall, label in [(53682, "Rue Scribe"), (22241, "Rue Le Peletier")]:
+        face = next((f for f in faces if f["wall"] == wall), None)
+        if not face:
+            continue
+        row = walls[wall]
+        mid = (np.array(row[1:3]) + np.array(row[3:5])) / 20
+        normal = np.array(face["normal"])
+        target = sum(face["z"]) / 2
+        examples.append(
+            {
+                "name": label,
+                "center": as_lonlat(mid),
+                "camera": as_lonlat(mid + normal * 18),
+                "groundTarget": as_lonlat(mid - normal * 18 * target / 7),
+                "eyeHeight": target + 7,
+                "setback": 0.25,
+            }
+        )
+    write_json(
+        OUTPUT / "streetviews.json.gz",
+        {
+            "faces": faces,
+            "textures": textures,
+            "sources": sources,
+            "examples": examples,
+        },
+    )
+    print(
+        "Published",
+        len(faces),
+        "elevations on",
+        len({f["building"] for f in faces}),
+        "buildings",
+        len(textures),
+        "atlases",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    import sys
+
+    prepare(Path(sys.argv[1]), "--fill-gaps" in sys.argv)

@@ -123,15 +123,17 @@ with ZipFile(sys.argv[1]) as archive:
             project, shape(f["geometry"])
         ).buffer(45)
     # Index the path once per pair of platforms. Only publish the portion inside the boundary.
-    segments, segment_ids = [], {}
+    segments, segment_ids, segment_stops = [], {}, []
 
     corridors = {k: district.intersection(c) for k, c in service_corridors.items()}
 
-    def segment_id(coords):
-        if coords not in segment_ids:
-            segment_ids[coords] = len(segments)
+    def segment_id(coords, first, last):
+        key = (coords, first, last)
+        if key not in segment_ids:
+            segment_ids[key] = len(segments)
             segments.append(coords)
-        return segment_ids[coords]
+            segment_stops.append([first, last])
+        return segment_ids[key]
 
     @lru_cache(None)
     def platform_segment(route, path_id, stop):
@@ -142,7 +144,7 @@ with ZipFile(sys.argv[1]) as archive:
         if point.distance(on_track) > 110 or not corridors[route].covers(on_track):
             return None
         xy = lonlat(*on_track.coords[0])
-        return segment_id((xy, xy))
+        return segment_id((xy, xy), stop, stop)
 
     @lru_cache(None)
     def span(route, path_id, first, last):
@@ -168,7 +170,7 @@ with ZipFile(sys.argv[1]) as archive:
                 xy.reverse()
                 t0, t1 = t1, t0
             coords = tuple(lonlat(*pt) for pt in xy)
-            result.append((segment_id(coords), t0, t1))
+            result.append((segment_id(coords, first, last), t0, t1))
         return result
 
     events = defaultdict(set)
@@ -257,6 +259,8 @@ with ZipFile(sys.argv[1]) as archive:
 
 output = {
     "segments": segments,
+    "segmentStops": segment_stops,
+    "stopNames": {k: stops[k][1] for pair in segment_stops for k in pair},
     "routes": routes,
     "dates": {k: sorted(v) for k, v in dates.items()},
     "events": [[*key, sorted(times)] for key, times in sorted(events.items())],
