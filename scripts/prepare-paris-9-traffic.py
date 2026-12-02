@@ -125,6 +125,25 @@ with ZipFile(sys.argv[1]) as archive:
     # Index the path once per pair of platforms. Only publish the portion inside the boundary.
     segments, segment_ids = [], {}
 
+    corridors = {k: district.intersection(c) for k, c in service_corridors.items()}
+
+    def segment_id(coords):
+        if coords not in segment_ids:
+            segment_ids[coords] = len(segments)
+            segments.append(coords)
+        return segment_ids[coords]
+
+    @lru_cache(None)
+    def platform_segment(route, path_id, stop):
+        if route not in corridors:
+            return None
+        path, point = paths[path_id], stops[stop][0]
+        on_track = path.interpolate(path.project(point))
+        if point.distance(on_track) > 110 or not corridors[route].covers(on_track):
+            return None
+        xy = lonlat(*on_track.coords[0])
+        return segment_id((xy, xy))
+
     @lru_cache(None)
     def span(route, path_id, first, last):
         path = paths[path_id]
@@ -138,11 +157,9 @@ with ZipFile(sys.argv[1]) as archive:
         if link.length > max(160, a.distance(b) * 2.2):
             return []
         result = []
-        for part in lines(link.intersection(district)):
-            if route not in service_corridors or not service_corridors[route].covers(
-                part
-            ):
-                continue
+        if route not in corridors:
+            return []
+        for part in lines(link.intersection(corridors[route])):
             xy = list(part.simplify(0.65).coords)
             t0, t1 = [
                 link.project(Point(pt), normalized=True) for pt in (xy[0], xy[-1])
@@ -151,10 +168,7 @@ with ZipFile(sys.argv[1]) as archive:
                 xy.reverse()
                 t0, t1 = t1, t0
             coords = tuple(lonlat(*pt) for pt in xy)
-            if coords not in segment_ids:
-                segment_ids[coords] = len(segments)
-                segments.append(coords)
-            result.append((segment_ids[coords], t0, t1))
+            result.append((segment_id(coords), t0, t1))
         return result
 
     events = defaultdict(set)
@@ -180,6 +194,13 @@ with ZipFile(sys.argv[1]) as archive:
     for tid, calls in trip_stops.items():
         route, path, service, direction = trips[tid]
         calls.sort()
+        for _, stop, arrive, depart in calls:
+            if 0 < depart - arrive <= 1800:
+                segment = platform_segment(route, path, stop)
+                if segment is not None:
+                    events[route, service, segment, direction, depart - arrive].add(
+                        arrive
+                    )
         for (seq, stop, _, depart), (next_seq, dest, arrive, _) in itertools.pairwise(
             calls
         ):

@@ -815,6 +815,8 @@ dialog a {
 }
 .atlas-filter select,
 .board-filter {
+  appearance: none;
+  cursor: pointer;
   font: inherit;
   font-weight: 500;
   max-width: 62%;

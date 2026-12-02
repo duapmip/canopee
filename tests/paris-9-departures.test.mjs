@@ -141,3 +141,20 @@ test("Estimated vehicles follow their segment, bus and metro filters and the ope
   assert.equal(p(now, "A", false).features.length, 1);
   assert.equal(p(now + 50000, "tous", true).features.length, 0);
 });
+
+test("An estimated train stays on the platform throughout its GTFS dwell", async () => {
+  const { prepareTraffic } = await import("../src/paris-9-traffic.js");
+  const point = [2.343, 48.876];
+  const vehicles = prepareTraffic({
+    segments: [[point, point]],
+    routes: { R: { mode: "metro", label: "7" } },
+    dates: { "2026-12-01": ["s"] },
+    events: [["R", "s", 0, "Villejuif", 25, [36000]]],
+  });
+  const now = Date.parse("2026-12-01T10:00:15+01:00");
+  assert.deepEqual(
+    vehicles(now, "", true).features[0].geometry.coordinates,
+    point,
+  );
+  assert.equal(vehicles(now + 10000, "", true).features.length, 0);
+});
