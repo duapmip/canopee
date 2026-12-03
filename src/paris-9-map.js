@@ -85,6 +85,7 @@ export async function startMap(
   canopy,
   models,
   mobilityData,
+  metroStations,
   onPick,
   onCamera,
 ) {
@@ -276,6 +277,7 @@ export async function startMap(
     addMobility(
       map,
       mobilityData,
+      metroStations,
       () => readLayer("horaires.json.gz"),
       () => readLayer("circulation.json.gz"),
     );
@@ -660,12 +662,13 @@ export async function startMap(
               "busCasing",
               "busLine",
               "busStop",
-              "busPole",
               "facilityDot",
               "facilityMark",
-              "busStopNames",
+              "busBadges",
               "velibAvailability",
-              "metroStopNames",
+              "metroStationName",
+              "metroStationMark",
+              "metroEntrance",
               "vehicleSymbols",
               "stopRing",
               "selectedStopName",

@@ -1,3 +1,7 @@
+import {
+  groupMetroEntrances,
+  paintStationSign,
+} from "./paris-9-station-symbols.js";
 import { transitIcon } from "./paris-9-transit-icons.js";
 import "@fontsource/source-sans-3/latin-400.css";
 import "@fontsource/source-sans-3/latin-600.css";
@@ -183,7 +187,7 @@ async function init() {
       routes.length +
       " tracés de bus coupent le contour du 9ᵉ. " +
       mobility.stops.features.length +
-      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les poteaux indiquent les arrêts selon le sens de circulation. Les silhouettes de bus portent le numéro de ligne. Les repères situent " +
+      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les badges indiquent les lignes de chaque arrêt. Les silhouettes de bus portent le numéro de ligne. Les repères situent " +
       count("metro") +
       " accès de métro (M), " +
       count("fontaine") +
@@ -350,15 +354,19 @@ async function init() {
     );
     return b;
   }
+  const metroStations = groupMetroEntrances(
+    mobility?.facilities.features.filter(
+      (f) => f.properties.kind === "metro",
+    ) ?? [],
+    stations.features,
+  );
   const transitPlaces = new Map();
   if (mobility) {
-    for (const f of [
-      ...mobility.stops.features,
-      ...mobility.facilities.features.filter(
-        (f) => f.properties.kind === "metro",
-      ),
-    ]) {
-      const key = f.properties.kind + "/" + f.properties.name;
+    for (const f of [...mobility.stops.features, ...metroStations]) {
+      const key =
+        f.properties.kind === "metro"
+          ? f.properties.id
+          : "bus/" + f.properties.name;
       if (!transitPlaces.has(key)) transitPlaces.set(key, f);
     }
   }
@@ -768,22 +776,31 @@ async function init() {
         return key;
       }),
     );
-    for (const [shown, mode, number, name] of [
-      [busFilter.value, "stop", "", "Arrêt de bus"],
-      [
-        busFilter.value && $("vehicle-filter").checked,
-        "bus",
-        "45",
-        "Bus estimé",
-      ],
-    ]) {
-      if (!shown) continue;
+    function legendIcon(icon, name) {
       const key = elem("span", null, "key");
-      const icon = transitIcon(mode, number);
       icon.style.height = "22px";
       key.append(icon, name);
       $("legend-items").append(key);
     }
+    if (busFilter.value) {
+      const list = mobility.routes.features;
+      const line = (
+        list.find((f) => f.properties.id === busFilter.value) ?? list[0]
+      )?.properties;
+      if (line) {
+        legendIcon(
+          paintStationSign("bus", [{ label: line.name, color: line.color }]),
+          "Arrêt de bus",
+        );
+        if ($("vehicle-filter").checked)
+          legendIcon(transitIcon("bus", line.name, line.color), "Bus estimé");
+      }
+    }
+    if ($("metro-filter").checked)
+      legendIcon(
+        paintStationSign("metro", [{ label: "M" }]),
+        "Station de métro",
+      );
     if (photo)
       $("legend-items").append(
         elem(
@@ -952,6 +969,7 @@ async function init() {
       canopy,
       models,
       mobility,
+      metroStations,
       (k, id) => select(k, id),
       (raised, save) => {
         camera = raised ? "relief" : "plan";

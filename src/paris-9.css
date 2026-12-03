@@ -1398,3 +1398,15 @@ button.line-choice[aria-pressed="true"] {
 .velib-card dt { font-size: .77rem; white-space: nowrap; }
 .velib-card dd { margin: .1rem 0 0; font-size: 1.45rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .velib-card p { margin: 0; font-size: .85rem; }
+
+#station-content .show-metro-entrances {
+  display: block;
+  margin: .4rem 0 .65rem;
+  padding: .3rem .6rem;
+  border: 0;
+  border-radius: 5px;
+  color: #173b70;
+  background: #e9f1fb;
+  font: 600 .85rem/1.35 "Source Sans 3", sans-serif;
+  cursor: pointer;
+}

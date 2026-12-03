@@ -203,3 +203,52 @@ test("Cadet boards use the clicked pole or station entrance, including every ser
     ).size >= 2,
   );
 });
+
+test("Chaussée d’Antin uses one station and both metro lines across its eight physical access points", async () => {
+  const { groupMetroEntrances } = await import(
+    "../src/paris-9-station-symbols.js"
+  );
+  const { departuresForStop } = await import("../src/paris-9-board.js");
+  const read = (name) =>
+    JSON.parse(
+      gunzipSync(
+        readFileSync(
+          new URL(
+            "../public/data/paris-9/" + name + ".json.gz",
+            import.meta.url,
+          ),
+        ),
+      ),
+    );
+  const { facilities } = read("mobilites"),
+    table = read("horaires");
+  const locations = JSON.parse(
+    readFileSync(new URL("../public/data/stations.json", import.meta.url)),
+  ).features;
+  const entrances = facilities.features.filter(
+    (f) => f.properties.kind === "metro",
+  );
+  const groups = groupMetroEntrances(entrances, locations);
+  const station = groups.find((f) => f.properties.id === "metro-73689");
+  assert.equal(station.properties.accessIds.length, 8);
+  assert.deepEqual(
+    station.geometry,
+    locations.find((f) => f.properties.id === "73689").geometry,
+  );
+  const rows = departuresForStop(table, station.properties);
+  assert.deepEqual(
+    [...new Set(rows.map((r) => table.routes[r[1]].label))].sort(),
+    ["7", "9"],
+  );
+  assert.equal(
+    rows.length,
+    departuresForStop(
+      table,
+      entrances.find((f) => f.properties.id === "50148095").properties,
+    ).length,
+  );
+  assert.deepEqual(
+    new Set(groups.flatMap((g) => g.properties.accessIds)),
+    new Set(entrances.map((f) => f.properties.id)),
+  );
+});

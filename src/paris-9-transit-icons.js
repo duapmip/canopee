@@ -1,3 +1,4 @@
+import { badgeTextColor } from "./paris-9-station-symbols.js";
 // Fixed stops use a pole. Vehicles have silhouettes and carry their route number.
 export function transitIcon(mode, label = "", stripe = "#46b6ac") {
   const canvas = document.createElement("canvas");
@@ -57,9 +58,9 @@ export function transitIcon(mode, label = "", stripe = "#46b6ac") {
     rounded(4, 6, 40, 13, [1.6, 4, 1.6, 1.6], ink);
     rounded(6, 8, 6.5, 7, 1, "#c7e4eb");
     rounded(14, 8, 6.5, 7, 1, "#c7e4eb");
-    rounded(23, 6.3, 20.5, 11.7, [1.5, 3.8, 1.5, 1.5], "#fff");
+    rounded(23, 6.3, 20.5, 11.7, [1.5, 3.8, 1.5, 1.5], stripe);
     rounded(4.5, 17.4, 17, 2.6, 1, stripe);
-    g.fillStyle = ink;
+    g.fillStyle = badgeTextColor(stripe);
     g.font = "bold 11px Arial";
     g.textAlign = "center";
     g.fillText(label, 33.2, 15.9, 18);

@@ -201,7 +201,7 @@ links, sources["links"] = rows(
 zones, sources["zones"] = rows(
     IDFM,
     "zones-d-arrets",
-    "zdaid,zdaname,zdatype",
+    "zdaid,zdcid,zdaname,zdatype",
     ids("zdaid", [link["zdaid"] for link in links]),
 )
 by_zone = {r["zdaid"]: r for r in zones}
@@ -209,7 +209,7 @@ names = {}
 for link in links:
     zone = by_zone.get(link["zdaid"])
     if zone and zone["zdatype"] == "metroStation":
-        names.setdefault(link["accid"], set()).add(zone["zdaname"])
+        names.setdefault(link["accid"], {})[zone["zdcid"]] = zone["zdaname"]
 for key, stations in names.items():
     r = access[key]
     direction = (
@@ -228,7 +228,9 @@ for key, stations in names.items():
             point(r, "accgeopoint"),
             kind="metro",
             id=key,
-            name=" / ".join(sorted(stations)),
+            name=" / ".join(sorted(set(stations.values()))),
+            stations=stations,
+            number=str(r["accshortname"] or ""),
             detail=desc,
         )
     )

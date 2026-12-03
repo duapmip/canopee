@@ -1,5 +1,5 @@
 import { velibLayer } from "./paris-9-velib.js";
-import { registerTransitIcon } from "./paris-9-transit-icons.js";
+import { stationSign } from "./paris-9-station-symbols.js";
 import { stopDepartures } from "./paris-9-board.js";
 import { mountTraffic } from "./paris-9-traffic.js";
 import { Popup } from "maplibre-gl";
@@ -13,23 +13,49 @@ const kinds = {
   corbeille: "Mobilier de propreté",
 };
 
-export function addMobility(map, data, loadTimetable, loadTraffic) {
+const entranceZoom = 17;
+
+export function addMobility(map, data, groups, loadTimetable, loadTraffic) {
   const byNumber = (a, b) => a.localeCompare(b, "fr", { numeric: true });
-  for (const f of data.stops.features) {
-    const p = f.properties;
-    const numbers = [...new Set(p.labels)].sort(byNumber);
-    p.lineLabel =
-      numbers.slice(0, 4).join("  ") +
-      (numbers.length > 4 ? "  +" + (numbers.length - 4) : "");
-    p.mapLabel = p.name + "\nBus " + numbers.join("  ");
+  const routes = new Map(
+    data.routes.features.map(({ properties: p }) => [p.id, p]),
+  );
+  const busBadges = new Map();
+  for (const r of routes.values())
+    busBadges.set(
+      r.id,
+      stationSign(map, "bus", [{ label: r.name, color: r.color }]),
+    );
+  for (const { properties: p } of data.stops.features) {
+    const lines = [...new Set(p.lines)]
+      .map((id) => routes.get(id))
+      .filter(Boolean)
+      .sort((a, b) => byNumber(a.name, b.name))
+      .map((r) => ({ label: r.name, color: r.color }));
+    p.mapLabel = p.name + "\nBus " + lines.map((l) => l.label).join("  ");
+    if (!lines.length) continue;
+    p.badges = stationSign(map, "bus", lines);
+    p.compactBadges =
+      lines.length > 3
+        ? stationSign(map, "bus", [
+            ...lines.slice(0, 3),
+            { label: "+" + (lines.length - 3), color: "#e5ebee" },
+          ])
+        : p.badges;
   }
-  const namedStations = new Set();
-  for (const { properties: p } of data.facilities.features) {
-    if (p.kind !== "metro") continue;
-    p.primaryLabel = !namedStations.has(p.name);
-    namedStations.add(p.name);
+  const entrances = data.facilities.features.filter(
+    (f) => f.properties.kind === "metro",
+  );
+  for (const { properties: p } of entrances) {
+    p.entranceIcon = stationSign(map, "entrance", [{ label: p.number || "" }]);
+  }
+  for (const { properties: p } of groups) {
+    p.priority = -p.accessIds.length;
+    p.sign = stationSign(map, "metro", [{ label: "M" }]);
+    p.nameSign = stationSign(map, "name", [{ label: p.name }]);
   }
   for (const [source, collection] of Object.entries({
+    metroStations: { type: "FeatureCollection", features: groups },
     busRoutes: data.routes,
     busStops: data.stops,
     facilities: data.facilities,
@@ -70,7 +96,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
   layer("busStop", "busStops", "circle", {
     "circle-color": "#ffffff",
     "circle-stroke-color": "#263b4d",
-    "circle-stroke-width": 1.8,
+    "circle-stroke-width": 1.4,
     "circle-radius": [
       "interpolate",
       ["linear"],
@@ -78,36 +104,32 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       13,
       2.3,
       17,
-      4.7,
+      3,
       20,
-      6,
+      3.5,
     ],
   });
 
-  registerTransitIcon(map, "bus-pole", "stop");
+  const allBusBadges = [
+    "step",
+    ["zoom"],
+    ["get", "compactBadges"],
+    entranceZoom,
+    ["get", "badges"],
+  ];
   layer(
-    "busPole",
+    "busBadges",
     "busStops",
     "symbol",
     {},
     {
-      "icon-image": "bus-pole",
+      "icon-image": allBusBadges,
       "icon-anchor": "bottom",
-      "icon-size": [
-        "interpolate",
-        ["linear"],
-        ["zoom"],
-        14,
-        0.55,
-        17,
-        0.75,
-        20,
-        0.96,
-      ],
-      "icon-allow-overlap": true,
-      "icon-ignore-placement": true,
+      "icon-offset": [0, -4],
+      "icon-padding": 2,
     },
   );
+  map.setLayerZoomRange("busBadges", 14, 24);
   layer("facilityDot", "facilities", "circle", {
     "circle-color": [
       "match",
@@ -179,42 +201,55 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     },
   );
   map.setLayerZoomRange("velibAvailability", 15, 24);
-  for (const [id, source] of [
-    ["busStopNames", "busStops"],
-    ["metroStopNames", "facilities"],
-  ]) {
-    layer(
-      id,
-      source,
-      "symbol",
-      {
-        "text-color": "#142b3e",
-        "text-halo-color": "#fff",
-        "text-halo-width": 2,
-      },
-      {
-        "text-field":
-          id === "busStopNames" ? ["get", "lineLabel"] : ["get", "name"],
-        "text-font": ["Arial"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 14, 10, 18, 13],
-        "text-variable-anchor":
-          id === "metroStopNames"
-            ? ["top", "right", "left", "bottom"]
-            : ["left", "bottom", "right", "top"],
-        "text-radial-offset": 1,
-        "text-justify": "auto",
-        "text-line-height": 1.1,
-        "text-padding": 5,
-        "text-max-width": 13,
-      },
-    );
-    map.setLayerZoomRange(id, id === "busStopNames" ? 15 : 13, 24);
-  }
-  const traffic = mountTraffic(map, loadTraffic);
-  const routes = new Map(
-    data.routes.features.map((f) => [f.properties.id, f.properties]),
+  layer(
+    "metroStationName",
+    "metroStations",
+    "symbol",
+    {},
+    {
+      "icon-image": ["get", "nameSign"],
+      "icon-anchor": "bottom",
+      "icon-offset": [0, -14],
+      "icon-padding": 2,
+      "symbol-sort-key": ["get", "priority"],
+    },
   );
-
+  layer(
+    "metroStationMark",
+    "metroStations",
+    "symbol",
+    {},
+    {
+      "icon-image": ["get", "sign"],
+      "icon-padding": 1,
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": false,
+    },
+  );
+  layer(
+    "metroEntrance",
+    "facilities",
+    "symbol",
+    {},
+    {
+      "icon-image": ["get", "entranceIcon"],
+      "icon-anchor": "top",
+      "icon-size": 0.9,
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+    },
+  );
+  map.setLayerZoomRange("metroEntrance", entranceZoom, 24);
+  // Give transport signs priority over street labels when the features compete for space.
+  for (const id of [
+    "busBadges",
+    "velibAvailability",
+    "metroStationName",
+    "metroStationMark",
+    "metroEntrance",
+  ])
+    map.moveLayer(id);
+  const traffic = mountTraffic(map, loadTraffic);
   const popup = new Popup({
     className: "mobility-popup",
     closeOnClick: false,
@@ -235,7 +270,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     className: "bus-hover",
     maxWidth: "230px",
   });
-  const hoverLayers = ["busPole", "busStop", "busStopNames"];
+  const hoverLayers = ["busStop", "busBadges", "metroEntrance"];
   map.on("mousemove", hoverLayers, (event) => {
     if (
       activeStop ||
@@ -249,41 +284,48 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     if (stop)
       hover
         .setLngLat(stop.geometry.coordinates)
-        .setText(stop.properties.mapLabel)
+        .setText(
+          stop.properties.kind === "metro"
+            ? stop.properties.name +
+                "\n" +
+                stop.properties.detail.replace(" · ", ", ")
+            : stop.properties.mapLabel,
+        )
         .addTo(map);
   });
   map.on("mouseleave", hoverLayers, () => hover.remove());
   map.on("movestart", () => hover.remove());
   const stationMarker = new Map(
-    [
-      ...data.stops.features,
-      ...data.facilities.features.filter((f) => f.properties.kind === "metro"),
-    ].map((f) => [String(f.properties.id), f]),
+    [...data.stops.features, ...entrances, ...groups].map((f) => [
+      String(f.properties.id),
+      f,
+    ]),
   );
   function schedule() {
     timetable ??= loadTimetable()
       .then((table) => {
-        const labels = new Map();
-        for (const [platform, route] of table.departures) {
-          if (table.routes[route]?.mode !== "metro") continue;
-          if (!labels.has(platform)) labels.set(platform, new Set());
-          labels.get(platform).add(table.routes[route].label);
+        const routesByPlatform = new Map();
+        for (const [platform, id] of table.departures) {
+          if (table.routes[id]?.mode !== "metro") continue;
+          if (!routesByPlatform.has(platform))
+            routesByPlatform.set(platform, new Set());
+          routesByPlatform.get(platform).add(id);
         }
-        for (const f of data.facilities.features) {
-          const p = f.properties;
-          if (p.kind !== "metro") continue;
-          const platforms = table.stationPlatforms[p.id] || [];
-          p.labels = [
-            ...new Set(platforms.flatMap((k) => [...(labels.get(k) || [])])),
-          ].sort(byNumber);
-          p.mapLabel =
-            p.name + (p.labels.length ? "\nMétro " + p.labels.join("  ") : "");
+        for (const { properties: p } of groups) {
+          const platforms = p.accessIds.flatMap(
+            (id) => table.stationPlatforms[id] ?? [],
+          );
+          const ids = new Set(
+            platforms.flatMap((id) => [...(routesByPlatform.get(id) ?? [])]),
+          );
+          const lines = [...ids]
+            .map((id) => table.routes[id])
+            .sort((a, b) => byNumber(a.label, b.label));
+          p.sign = stationSign(map, "metro", [{ label: "M" }, ...lines]);
         }
-        map.getSource("facilities")?.setData(data.facilities);
-        if (activeStop?.kind === "metro")
-          map
-            .getSource("selectedStop")
-            ?.setData(stationMarker.get(String(activeStop.id)));
+        map
+          .getSource("metroStations")
+          ?.setData({ type: "FeatureCollection", features: groups });
         return table;
       })
       .catch((error) => {
@@ -306,10 +348,18 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       "circle-color": "transparent",
       "circle-stroke-width": 3,
       "circle-stroke-color": "#125944",
+      "circle-stroke-opacity": [
+        "step",
+        ["zoom"],
+        ["case", ["has", "entranceIcon"], 0, 1],
+        entranceZoom,
+        1,
+      ],
     },
   });
   map.addLayer({
     id: "selectedStopName",
+    filter: ["==", ["get", "kind"], "bus"],
     source: "selectedStop",
     type: "symbol",
     layout: {
@@ -366,7 +416,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     if (!feature) return false;
     const stop = feature.properties;
     if (locate) {
-      centerPin(feature, 17.1);
+      centerPin(feature, stop.accessIds ? 15.7 : 17.4);
       document.body.classList.remove("panel-open");
       document
         .getElementById("show-panel")
@@ -396,12 +446,47 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       title,
       ...(address.textContent ? [address] : []),
     );
+    if (stop.accessIds?.length && map.getZoom() < entranceZoom) {
+      const access = document.createElement("button");
+      access.type = "button";
+      access.className = "show-metro-entrances";
+      access.textContent =
+        stop.accessIds.length === 1
+          ? "Voir l’accès"
+          : "Voir les " + stop.accessIds.length + " accès";
+      access.onclick = () => {
+        close();
+        const coords = stop.accessIds.map(
+          (id) => stationMarker.get(String(id)).geometry.coordinates,
+        );
+        const west = Math.min(...coords.map((p) => p[0])),
+          east = Math.max(...coords.map((p) => p[0]));
+        const south = Math.min(...coords.map((p) => p[1])),
+          north = Math.max(...coords.map((p) => p[1]));
+        const frame = map.cameraForBounds(
+          [
+            [west, south],
+            [east, north],
+          ],
+          { padding: 48, maxZoom: 18 },
+        );
+        map.easeTo({
+          center: frame?.center ?? feature.geometry.coordinates,
+          zoom: Math.max(entranceZoom, frame?.zoom ?? 18),
+          duration: matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? 0
+            : 350,
+        });
+      };
+      content.append(access);
+    }
     card.scrollTop = 0;
     visitPanel = new AbortController();
     const nearby = [...stationMarker.values()]
       .filter(
         (f) =>
           f !== feature &&
+          (f.properties.kind !== "metro" || f.properties.accessIds) &&
           f.properties.name === stop.name &&
           !(stop.kind === "metro" && f.properties.kind === "metro") &&
           distance(f.geometry.coordinates, feature.geometry.coordinates) < 480,
@@ -433,9 +518,9 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     if (lastBus !== bus) {
       const byRoute = bus && bus !== "tous";
       map.setLayoutProperty(
-        "busStopNames",
-        "text-field",
-        byRoute ? routes.get(bus)?.name || "" : ["get", "lineLabel"],
+        "busBadges",
+        "icon-image",
+        byRoute ? busBadges.get(bus) : allBusBadges,
       );
       show(
         ["busCasing", "busLine"],
@@ -443,24 +528,23 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         byRoute ? ["==", ["get", "id"], bus] : null,
       );
       show(
-        ["busStop", "busPole", "busStopNames"],
+        ["busStop", "busBadges"],
         bus,
         byRoute ? ["in", bus, ["get", "lines"]] : null,
       );
     }
     if (lastEquipment !== equipment || lastMetro !== metro) {
-      show(["metroStopNames"], metro, ["==", ["get", "primaryLabel"], true]);
+      show(["metroStationMark", "metroStationName"], metro, null);
+      show(["metroEntrance"], metro, ["==", ["get", "kind"], "metro"]);
       if (metro) schedule().catch(() => {});
-      const kinds = [
-        ...(metro ? ["metro"] : []),
-        ...(equipment === "tous"
+      const kinds =
+        equipment === "tous"
           ? ["velib", "fontaine", "corbeille"]
           : equipment === "services"
             ? ["velib", "fontaine"]
             : equipment
               ? [equipment]
-              : []),
-      ];
+              : [];
       const showBikes = kinds.includes("velib");
       show(["velibAvailability"], showBikes, ["==", ["get", "kind"], "velib"]);
       bikes.display(showBikes);
@@ -541,7 +625,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       return true;
     }
     const nearby = map.queryRenderedFeatures(rect, {
-      layers: ["facilityDot", "busStop", "busPole"],
+      layers: ["facilityDot", "busStop"],
     });
     nearby.sort(
       (a, b) =>
@@ -549,10 +633,16 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         map.project(b.geometry.coordinates).dist(point),
     );
     const [label] = map.queryRenderedFeatures(point, {
-      layers: ["busStopNames", "metroStopNames", "velibAvailability"],
+      layers: [
+        "busBadges",
+        "metroStationName",
+        "metroStationMark",
+        "metroEntrance",
+        "velibAvailability",
+      ],
     });
     let title, description, position, stop;
-    const hit = nearby[0] || label;
+    const hit = label || nearby[0];
     if (hit) {
       const p = hit.properties;
       position = hit.geometry.coordinates;

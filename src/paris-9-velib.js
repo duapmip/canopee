@@ -28,14 +28,11 @@ export function bikeReading(station, now = Date.now()) {
       ? "Location fermée"
       : "";
   const park = isCount(docks)
-    ? plural(docks, "place libre", "places libres") +
-      (isCount(station.capacity) ? " sur " + station.capacity : "")
+    ? plural(docks, "place libre", "places libres")
     : docks
       ? "Retour fermé"
       : "";
   const labels = [rent, park].filter(Boolean);
-  if (labels.length && age >= 15 * minute)
-    labels.push("à " + time.format(station.reported * 1000));
   return { bikes, docks, label: labels.join("\n") };
 }
 

@@ -24,7 +24,7 @@ test("Vélib’ matches station codes, prefers the current capacity and keeps di
   assert.deepEqual(bikeReading(values["9001"], time), {
     bikes: 0,
     docks: 13,
-    label: "0 vélos\n13 places libres sur 17",
+    label: "0 vélos\n13 places libres",
   });
 });
 
@@ -44,14 +44,14 @@ test("An unknown count, a service closure and an old report stay distinct from z
   assert.equal(bikeReading(null, time), null);
 });
 
-test("An intermediate reading carries its observation time under the bike symbol", () => {
+test("The map keeps only the two counts until a report expires", () => {
   const values = stationAvailability(
     [sample],
     new Map(),
     new Map([["9001", 17]]),
   );
-  assert.match(
+  assert.equal(
     bikeReading(values["9001"], time + 25 * 60000).label,
-    /à 11:00$/,
+    "0 vélos\n13 places libres",
   );
 });

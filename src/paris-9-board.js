@@ -1,3 +1,4 @@
+import { badgeTextColor } from "./paris-9-station-symbols.js";
 import { parisDay, serviceEpoch } from "./cadet-transit.js";
 
 const clock = new Intl.DateTimeFormat("fr-FR", {
@@ -54,7 +55,11 @@ export function nextAtStation(groups, dates, reports, now, limit = 6) {
 
 export function departuresForStop(data, stop) {
   const ids = new Set(
-    stop.kind === "metro" ? data.stationPlatforms[stop.id] : [stop.id],
+    stop.kind === "metro"
+      ? (stop.accessIds ?? [stop.id]).flatMap(
+          (id) => data.stationPlatforms[id] ?? [],
+        )
+      : [stop.id],
   );
   return data.departures.filter(
     ([id, route]) => ids.has(id) && data.routes[route]?.mode === stop.kind,
@@ -63,17 +68,8 @@ export function departuresForStop(data, stop) {
 
 function lineBadge(route) {
   const el = node("b", "route-badge " + route.mode, route.label);
-  const rgb = route.color
-    .match(/[a-f0-9]{2}/gi)
-    ?.map((x) => parseInt(x, 16) / 255);
-  const linear = rgb?.map((x) =>
-    x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4,
-  );
-  const light =
-    linear &&
-    0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.18;
   el.style.backgroundColor = route.color;
-  el.style.color = light ? "#101923" : "#fff";
+  el.style.color = badgeTextColor(route.color);
   el.setAttribute(
     "aria-label",
     (route.mode === "metro" ? "Métro " : "Bus ") + route.label,
