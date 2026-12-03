@@ -270,3 +270,50 @@ test("a roof ridge keeps its two normals and each triangle keeps its own coverin
     mesh.dispose();
   }
 });
+
+test("Measured pitch runs remain in their mesh tile and keep the original triangle numbering", () => {
+  const dir = new URL("../public/data/paris-9/maquette/", import.meta.url);
+  const survey = JSON.parse(
+    gunzipSync(readFileSync(new URL("roof-courses.json.gz", dir))),
+  );
+  const roofs = JSON.parse(readFileSync(new URL("roofs.json", dir)));
+  for (const { name, triangleEnds } of roofs.groups) {
+    const stream = survey.groups[name];
+    assert.equal(stream.length % 3, 0);
+    let cursor = 0;
+    for (let i = 0; i < stream.length; i += 3) {
+      const [skip, length, angle] = [stream[i], stream[i + 1], stream[i + 2]];
+      assert.ok(skip >= 0 && length > 0 && angle % 90 > 0 && angle < 360 * 90);
+      cursor += skip + length;
+    }
+    assert.ok(cursor <= triangleEnds.at(-1)[0]);
+  }
+});
+
+test("Cadastral sections cover each wall exactly once and unknown courtyard material stays identified", () => {
+  const dir = new URL("../public/data/paris-9/maquette/", import.meta.url);
+  const load = (file) =>
+    JSON.parse(gunzipSync(readFileSync(new URL(file, dir))));
+  const { sections } = load("frontages.json.gz");
+  assert.ok(Object.values(sections).some((cuts) => cuts.length >= 3));
+  for (const cuts of Object.values(sections)) {
+    let previous = 0;
+    for (const [end, parcel] of cuts) {
+      assert.ok(end > previous && parcel > 0);
+      previous = end;
+    }
+    assert.equal(previous, 1000);
+  }
+  const { features } = load("courtyards.json.gz");
+  assert.deepEqual(
+    new Set(features.map((f) => f.properties.source)),
+    new Set(["osm", "ign", "apur"]),
+  );
+  for (const { properties: p } of features) {
+    if (p.source === "ign") {
+      assert.equal(p.surface, "indetermine");
+      assert.match(p.tone, /^#[a-f0-9]{6}$/);
+    }
+    if (p.source === "apur") assert.equal(p.surface, "vegetation");
+  }
+});

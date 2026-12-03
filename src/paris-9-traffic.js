@@ -1,3 +1,4 @@
+import { registerTransitIcon } from "./paris-9-transit-icons.js";
 import { parisDay, serviceEpoch } from "./cadet-transit.js";
 
 function firstAfter(times, second) {
@@ -70,6 +71,7 @@ export function prepareTraffic(data) {
               from: data.stopNames?.[from],
               to: data.stopNames?.[to],
               platform: to,
+              scheduledArrival: now + (starts[i] + duration - seconds) * 1000,
               atStop: Boolean(from && from === to),
             },
             geometry: { type: "Point", coordinates: xy },
@@ -104,42 +106,28 @@ export function mountTraffic(map, load) {
     "busCasing",
   );
   map.addLayer({
-    id: "vehicleDots",
-    type: "circle",
+    id: "vehicleSymbols",
+    type: "symbol",
     source,
-    paint: {
-      "circle-radius": [
+    layout: {
+      "icon-image": ["concat", "vehicle-", ["get", "route"]],
+      "icon-anchor": "bottom",
+      "icon-offset": [0, -4],
+      "icon-size": [
         "interpolate",
         ["linear"],
         ["zoom"],
         13,
-        5,
+        0.62,
         16,
-        8,
+        0.82,
         19,
-        10,
+        1.05,
       ],
-      "circle-color": "#192f3e",
-      "circle-stroke-width": 2,
-      "circle-stroke-color": ["get", "color"],
+      "icon-padding": 0,
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
     },
-  });
-  map.addLayer({
-    id: "vehicleLabels",
-    type: "symbol",
-    source,
-    layout: {
-      "text-field": [
-        "concat",
-        ["case", ["==", ["get", "mode"], "metro"], "M", ""],
-        ["get", "label"],
-      ],
-      "text-font": ["Arial"],
-      "text-size": 10,
-      "text-allow-overlap": true,
-      "text-ignore-placement": true,
-    },
-    paint: { "text-color": "#ffffff" },
   });
   function paint() {
     if (!document.hidden && project)
@@ -162,6 +150,14 @@ export function mountTraffic(map, load) {
     if (metro || ((bus || metro) && enabled)) {
       data ??= load()
         .then((result) => {
+          for (const [id, route] of Object.entries(result.routes))
+            registerTransitIcon(
+              map,
+              "vehicle-" + id,
+              route.mode,
+              route.label,
+              route.color,
+            );
           project = prepareTraffic(result);
           if (!Object.hasOwn(result.dates, parisDay.format(Date.now()))) {
             const label = document.getElementById("vehicle-filter");

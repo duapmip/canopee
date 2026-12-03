@@ -1,3 +1,4 @@
+import { transitIcon } from "./paris-9-transit-icons.js";
 import "@fontsource/source-sans-3/latin-400.css";
 import "@fontsource/source-sans-3/latin-600.css";
 import "@fontsource/source-sans-3/latin-700.css";
@@ -173,7 +174,7 @@ async function init() {
       routes.length +
       " tracés de bus coupent le contour du 9ᵉ. " +
       mobility.stops.features.length +
-      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les cercles blancs indiquent les points d’arrêt, qui peuvent différer selon le sens. Les repères situent " +
+      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les poteaux indiquent les arrêts selon le sens de circulation. Les silhouettes de bus et de rame portent le numéro de ligne. Les repères situent " +
       count("metro") +
       " accès de métro (M), " +
       count("fontaine") +
@@ -761,6 +762,28 @@ async function init() {
         return key;
       }),
     );
+    for (const [shown, mode, number, name] of [
+      [busFilter.value, "stop", "", "Arrêt de bus"],
+      [
+        busFilter.value && $("vehicle-filter").checked,
+        "bus",
+        "45",
+        "Bus estimé",
+      ],
+      [
+        $("metro-filter").checked && $("vehicle-filter").checked,
+        "metro",
+        "7",
+        "Rame estimée",
+      ],
+    ]) {
+      if (!shown) continue;
+      const key = elem("span", null, "key");
+      const icon = transitIcon(mode, number);
+      icon.style.height = "22px";
+      key.append(icon, name);
+      $("legend-items").append(key);
+    }
     if (photo)
       $("legend-items").append(
         elem(

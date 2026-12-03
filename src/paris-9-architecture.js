@@ -76,9 +76,10 @@ export async function loadGarnier(directory) {
 }
 
 // Folded caps sit on convex junctions of surveyed planes. Flat and uncertain roofs stay plain.
-export function ridgeCaps(edges) {
+export function ridgeCaps(edges, eaves = []) {
   const positions = [],
-    colors = [];
+    colors = [],
+    indices = [];
   for (const [ax, ay, az, bx, by, bz, clay] of edges) {
     const angle = Math.atan2(by - ay, bx - ax),
       nx = -Math.sin(angle) * 0.14,
@@ -90,15 +91,43 @@ export function ridgeCaps(edges) {
       const flank = (p) => [p[0] + side * nx, p[1] + side * ny, p[2] - 0.16];
       const l = flank(a),
         r = flank(b);
-      for (const point of [a, l, b, b, l, r]) {
+      const k = positions.length / 3;
+      indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+      for (const point of [a, l, b, r]) {
         positions.push(...point);
         colors.push(col.r, col.g, col.b);
       }
     }
   }
+  // A folded zinc edge follows only measured, outward-draining eaves above an exposed wall.
+  const metal = new T.Color(0x989d9e);
+  for (const [ax, ay, az, bx, by, bz] of eaves) {
+    const run = Math.hypot(bx - ax, by - ay),
+      nx = (ay - by) / run,
+      ny = (bx - ax) / run;
+    const profile = (x, y, z) =>
+      [
+        [0, -0.015],
+        [0.075, -0.075],
+        [0.16, -0.062],
+        [0.18, 0.012],
+      ].map(([out, up]) => [x / 10 + nx * out, y / 10 + ny * out, z / 10 + up]);
+    const a = profile(ax, ay, az),
+      b = profile(bx, by, bz);
+    const k = positions.length / 3;
+    for (const point of [...a, ...b]) {
+      positions.push(...point);
+      colors.push(metal.r, metal.g, metal.b);
+    }
+    for (let i = 0; i < 3; i++) {
+      const j = k + i;
+      indices.push(j, j + 4, j + 1, j + 1, j + 4, j + 5);
+    }
+  }
   const geo = new T.BufferGeometry();
   geo.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return new T.Mesh(
     geo,

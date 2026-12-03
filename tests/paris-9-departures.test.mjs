@@ -147,6 +147,7 @@ test("Estimated vehicles follow their segment, bus and metro filters and the ope
     ],
     ["Cadet", "Le Peletier", "next", false],
   );
+  assert.equal(found[0].properties.scheduledArrival, now + 50000);
   assert.equal(found[0].geometry.coordinates[0], 2.001);
   assert.ok(found[0].geometry.coordinates[1] > 48);
   assert.equal(p(now, "", true).features[0].properties.mode, "metro");

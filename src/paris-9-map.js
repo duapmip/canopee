@@ -1,3 +1,4 @@
+import { courtyardSurfaces, courtyardRecord } from "./paris-9-courtyards.js";
 import * as ml from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -243,6 +244,16 @@ export async function startMap(
   streetSurfaces(map, directory, readLayer, () => photoActive).catch((error) =>
     console.warn("Voirie", error),
   );
+  let updateCourtyards;
+  courtyardSurfaces(map, directory, readLayer, atlas.photos, () => ({
+    photo: photoActive,
+    relief: reliefActive,
+  }))
+    .then((update) => {
+      updateCourtyards = update;
+      update();
+    })
+    .catch((error) => console.warn("Sols des cours", error));
   let equipment = "",
     trial = null;
   const exposure = mountExposure(
@@ -368,6 +379,13 @@ export async function startMap(
         });
       }
       data.examples.push({
+        name: "Façades, rue de Dunkerque",
+        camera: [2.34846306, 48.88131883],
+        eyeHeight: 34,
+        groundTarget: [2.34882856, 48.88155786],
+        setback: 0.12,
+      });
+      data.examples.push({
         name: "Toits · rue de Provence",
         camera: [2.34227, 48.87399],
         eyeHeight: 51,
@@ -391,6 +409,21 @@ export async function startMap(
           setback: 0,
         });
       }
+      for (const [name, center] of [
+        [
+          "Cour plantée, rue Catherine-de-La-Rochefoucauld",
+          [2.3347068, 48.8774014],
+        ],
+        ["Cours pavées, square Édouard-VII", [2.3285544, 48.8704145]],
+      ])
+        data.examples.push({
+          name,
+          center,
+          camera: [center[0] + 0.00018, center[1] - 0.00032],
+          eyeHeight: 94,
+          groundTarget: center,
+          setback: 0.12,
+        });
       const streetPhotos = data.faces.filter(
         (face) => face.kind === "street-photo",
       );
@@ -445,6 +478,7 @@ export async function startMap(
     if (!raised) facadeMenu.value = "";
     if (raised === reliefActive) return;
     reliefActive = raised;
+    updateCourtyards?.();
     treeVisible();
     syncShadowLayers();
     onCamera(raised, false);
@@ -466,7 +500,13 @@ export async function startMap(
             }),
           caps: module.ridgeCaps,
         })),
-        readLayer("maquette/ridge-lines.json.gz").catch(() => []),
+        Promise.all([
+          readLayer("maquette/ridge-lines.json.gz").catch(() => []),
+          readLayer("maquette/roof-courses.json.gz").catch(() => ({
+            groups: {},
+            eaves: [],
+          })),
+        ]),
         Promise.all([
           import("./paris-9-gardens.js"),
           readLayer("maquette/park-ground.json.gz"),
@@ -481,7 +521,10 @@ export async function startMap(
             return undefined;
           }),
         Promise.all([
-          readLayer("maquette/walls.json.gz"),
+          Promise.all([
+            readLayer("maquette/walls.json.gz"),
+            readLayer("maquette/frontages.json.gz").catch(() => ({})),
+          ]).then(([walls, frontages]) => ({ ...walls, frontages })),
           fetch(directory + "maquette/roofs.json").then((response) => {
             if (!response.ok)
               throw new Error("Index des toitures indisponible");
@@ -502,7 +545,7 @@ export async function startMap(
             furniture,
             vegetation,
             monuments,
-            ridges,
+            [ridges, courses],
             gardens,
             district,
           ]) => {
@@ -554,9 +597,10 @@ export async function startMap(
                 trial,
                 trialModel: furniture.trialModel,
                 monument: monuments.garnier?.meshes,
-                ridges: ridges.length
-                  ? () => monuments.caps(ridges)
-                  : undefined,
+                ridges:
+                  ridges.length || courses.eaves.length
+                    ? () => monuments.caps(ridges, courses.eaves)
+                    : undefined,
                 forest: (models, xy, repaint) =>
                   vegetation.districtForest(models, xy, map, repaint),
                 kerbs: (xy) =>
@@ -594,6 +638,7 @@ export async function startMap(
                       repaint,
                       volumes,
                       omitted,
+                      courses,
                     ),
                     ...panels,
                   ];
@@ -610,12 +655,12 @@ export async function startMap(
               "busLine",
               "busRouteNumbers",
               "busStop",
+              "busPole",
               "facilityDot",
               "facilityMark",
               "busStopNames",
               "metroStopNames",
-              "vehicleDots",
-              "vehicleLabels",
+              "vehicleSymbols",
               "stopRing",
               "selectedStopName",
             ]) {
@@ -651,6 +696,7 @@ export async function startMap(
   function setPhoto(photo) {
     if (photo === photoActive) return;
     photoActive = photo;
+    updateCourtyards?.();
     relief?.setAerial(photo);
     if (photo && !photosAdded) {
       for (const [i, img] of atlas.photos.entries()) {
@@ -836,6 +882,16 @@ export async function startMap(
           map.project(b.geometry.coordinates).dist(point),
       );
       return ["trees", hit[0].properties.id];
+    }
+    const court =
+      map.getLayer("courtyardPlan") &&
+      map.queryRenderedFeatures(point, { layers: ["courtyardPlan"] })[0];
+    if (court) {
+      facadePopup
+        .setLngLat(map.unproject(point))
+        .setDOMContent(courtyardRecord(court.properties))
+        .addTo(map);
+      return null;
     }
     const candidates = map.queryRenderedFeatures(point, {
       layers: ["parks-hit", "streets-hit", "quarters-hit"],

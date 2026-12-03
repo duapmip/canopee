@@ -1,3 +1,4 @@
+import { registerTransitIcon } from "./paris-9-transit-icons.js";
 import { stopDepartures } from "./paris-9-board.js";
 import { mountTraffic } from "./paris-9-traffic.js";
 import { Popup } from "maplibre-gl";
@@ -92,6 +93,30 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     ],
   });
 
+  registerTransitIcon(map, "bus-pole", "stop");
+  layer(
+    "busPole",
+    "busStops",
+    "symbol",
+    {},
+    {
+      "icon-image": "bus-pole",
+      "icon-anchor": "bottom",
+      "icon-size": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        14,
+        0.55,
+        17,
+        0.75,
+        20,
+        0.96,
+      ],
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+    },
+  );
   layer("facilityDot", "facilities", "circle", {
     "circle-color": [
       "match",
@@ -285,7 +310,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
   }
   card.querySelector("button").onclick = close;
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && activeStop) close();
+    if (event.key === "Escape" && (activeStop || popup.isOpen())) close();
   });
   function centerPin(feature, zoom) {
     const mobile = matchMedia("(max-width:740px)").matches;
@@ -381,7 +406,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         byRoute ? ["==", ["get", "id"], bus] : null,
       );
       show(
-        ["busStop", "busStopNames"],
+        ["busStop", "busPole", "busStopNames"],
         bus,
         byRoute ? ["in", bus, ["get", "lines"]] : null,
       );
@@ -417,7 +442,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       [point.x + 7, point.y + 7],
     ];
     const [vehicle] = map.queryRenderedFeatures(point, {
-      layers: ["vehicleDots"],
+      layers: ["vehicleSymbols"],
     });
     if (vehicle) {
       close();
@@ -438,9 +463,27 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         place.textContent = value;
         line.append(name, place);
         box.append(line);
+        return place;
       };
       if (!v.atStop) moment("Dernier arrêt", v.from);
       moment(v.atStop ? "Arrêt actuel" : "Prochain arrêt", v.to);
+      const time = new Intl.DateTimeFormat("fr-FR", {
+        timeZone: "Europe/Paris",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(v.scheduledArrival);
+      const arrival = moment(
+        v.atStop ? "Départ prévu" : "Arrivée prévue",
+        time,
+      );
+      const countdown = () => {
+        const remaining = Math.ceil((v.scheduledArrival - Date.now()) / 60000);
+        arrival.textContent =
+          remaining > 0 ? time + " (dans " + remaining + " min)" : time;
+      };
+      countdown();
+      const clock = setInterval(countdown, 5000);
+      popup.once("close", () => clearInterval(clock));
       const options = platformEntrances?.get(v.platform);
       const target =
         stationMarker.get(v.platform) ||
@@ -465,7 +508,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       return true;
     }
     const nearby = map.queryRenderedFeatures(rect, {
-      layers: ["facilityDot", "busStop"],
+      layers: ["facilityDot", "busStop", "busPole"],
     });
     nearby.sort(
       (a, b) =>

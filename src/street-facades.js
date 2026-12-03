@@ -244,7 +244,7 @@ export function facadeRecord(face, survey) {
     ],
     estimated: [
       "Façade estimée",
-      "Les ouvertures et les matériaux sont illustratifs.",
+      "Composition illustrée selon la période du bâti et les limites de parcelle disponibles. Les ouvertures et les matériaux sont estimés.",
     ],
     conditioned: [
       "Façade estimée avec vues de rue",

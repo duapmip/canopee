@@ -44,16 +44,20 @@ function elevationMaterial(texture) {
         `
         vec2 repeatUV = vMapUv * vElevation.xy;
         float style = vElevation.z;
-        if (style < 4.0) {
-          float phase = floor(mod(vElevation.w, 4.0));
-          float floorId = floor(repeatUV.y);
-          bool shop = floorId < 1.0 && vElevation.w < 4.0;
-          float unitH = shop ? .295 : .705 / 3.0;
-          float band = shop ? 0.0 : .295 + mod(floorId + phase, 3.0) * unitH;
-          vec2 uv = vec2(mod(repeatUV.x + phase, 4.0) / 4.0, band + fract(repeatUV.y) * unitH);
-          uv = .5 * (clamp(uv, .002, .998) + vec2(mod(style,2.0), 1.0-floor(style/2.0)));
-          vec2 deriv = vec2(.125, unitH*.5);
-          diffuseColor *= textureGrad(map, uv, dFdx(repeatUV)*deriv, dFdy(repeatUV)*deriv);
+        if (style < 24.0) {
+          float floorId = min(floor(repeatUV.y), vElevation.y-1.);
+          float upper = max(0.,floorId-1.);
+          // Keep the doorway at street level and the cornice just below the eaves.
+          float band = floorId >= vElevation.y-1. ? 2. : mod(upper,3.);
+          bool ground = floorId < 1. && vElevation.w < 4.;
+          float unitH = ground ? .301136 : .698864/3.;
+          float v = (ground ? 0. : .301136+band*unitH) + clamp(repeatUV.y-floorId,0.,1.)*unitH;
+          float span = vElevation.x < 3. ? vElevation.x/4. : max(1.,floor(vElevation.x/4.+.45));
+          float offset = span < 1. ? .25*min(4.-vElevation.x,mod(vElevation.w,4.)) : 0.;
+          float u = fract(vMapUv.x*span+offset);
+          vec2 uv = (clamp(vec2(u,v),.003,.997) + vec2(mod(style,4.),5.-floor(style/4.)))/vec2(4.,6.);
+          vec2 deriv = vec2(span/4.,vElevation.y*unitH/6.);
+          diffuseColor *= textureGrad(map, uv, dFdx(vMapUv)*deriv, dFdy(vMapUv)*deriv);
         } else {
           diffuseColor.rgb *= mix(vec3(.78,.76,.72), vec3(.91,.89,.84), smoothstep(0.0, .8, vMapUv.y));
         }
@@ -63,18 +67,44 @@ function elevationMaterial(texture) {
   return material;
 }
 
-function typology(era, rgb) {
-  if (era >= 6 && era !== 99) return 3;
-  const r = rgb >> 16,
-    g = (rgb >> 8) & 255,
-    b = rgb & 255;
-  if (rgb && r - g > 24 && g - b > 12 && (era === 5 || era === 99)) return 2;
-  return era === 3 || era === 5 ? 0 : 1;
+const styles = {
+  courtyard: [10, 11, 22, 23, 12, 13],
+  early: [0, 1, 3, 12, 13, 14, 15],
+  stone: [0, 1, 2, 3, 4, 5, 6, 14, 15, 16, 17, 18],
+  interwar: [5, 6, 7, 16, 17, 18, 19, 20],
+  brick: [6, 7, 17, 18, 19, 20],
+  modern: [7, 8, 9, 20, 21],
+};
+
+function frontageSeed(parcel, owner) {
+  let n = Math.imul(parcel + 1, 2654435761) ^ Math.imul(owner + 1, 1597334677);
+  n = Math.imul(n ^ (n >>> 16), 2246822507);
+  return (n ^ (n >>> 13)) >>> 0;
+}
+
+function typology(era, rgb, court, seed, previous) {
+  const brick = rgb && (rgb >> 16) - ((rgb >> 8) & 255) > 24;
+  const family = court
+    ? styles.courtyard
+    : era >= 6 && era !== 99
+      ? styles.modern
+      : brick && (era === 5 || era === 99)
+        ? styles.brick
+        : era === 5
+          ? styles.interwar
+          : era <= 2
+            ? styles.early
+            : styles.stone;
+  const first = seed % family.length;
+  return family[first] === previous
+    ? family[(first + 1) % family.length]
+    : family[first];
 }
 
 export function districtWalls(data, directory, map, omitted) {
-  const atlas = new T.TextureLoader().load(directory + "elevations.webp", () =>
-    map.triggerRepaint(),
+  const atlas = new T.TextureLoader().load(
+    directory + "facades-ilots.webp",
+    () => map.triggerRepaint(),
   );
   atlas.colorSpace = T.SRGBColorSpace;
   atlas.anisotropy = 8;
@@ -86,7 +116,8 @@ export function districtWalls(data, directory, map, omitted) {
       .toLngLat()
       .toArray();
   const groups = new Map(),
-    bespoke = new Set(data.authored);
+    bespoke = new Set(data.authored),
+    courtyards = new Set(data.frontages?.courts);
   data.walls.forEach((face, id) => {
     if (bespoke.has(id) || omitted?.has(face[0])) return;
     const [owner, x1, y1, x2, y2, base, top, court, spacing, rgb, shots] = face;
@@ -108,61 +139,83 @@ export function districtWalls(data, directory, map, omitted) {
       era = data.periods[owner];
     const nx = (0.085 * dy) / length,
       ny = (-0.085 * dx) / length;
-    const style =
+    const inner = court || courtyards.has(id);
+    const blank =
       length < 1.85 ||
       (base > 35 && !shots.length) ||
       (court && base > 0) ||
-      top - base < 23
-        ? 4
-        : typology(era, rgb);
-    const bays = Math.max(
-      1,
-      Math.round(
-        length /
-          (spacing / 10 || (style === 3 ? 2.45 : 2.8 + (owner % 9) * 0.075)),
-      ),
-    );
-    const floors = Math.max(
-      1,
-      Math.round((top - base) / (style === 3 ? 31 : 33)),
-    );
-    const phase = (owner % 4) + (court || !shots.length || base > 10 ? 4 : 0);
-    const tint = 0.91 + (owner % 7) * 0.014;
-    const channels = rgb
-      ? [rgb >> 16, (rgb >> 8) & 255, rgb & 255]
-      : [188, 186, 181];
-    const color = channels.map((v) =>
-      Math.min(1.09, Math.max(0.69, tint + (v - 181) / 390)),
-    );
-    const start = group.ids.length * 4;
-    group.ids.push(id);
-    group.positions.push(
-      x1 / 10 + nx,
-      y1 / 10 + ny,
-      base / 10,
-      x2 / 10 + nx,
-      y2 / 10 + ny,
-      base / 10,
-      x2 / 10 + nx,
-      y2 / 10 + ny,
-      top / 10,
-      x1 / 10 + nx,
-      y1 / 10 + ny,
-      top / 10,
-    );
-    group.uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-    for (let i = 0; i < 4; i++) {
-      group.layout.push(bays, floors, style, phase);
-      group.colors.push(...color);
+      top - base < 23;
+    const surveyed = data.frontages?.sections?.[id];
+    const sections = surveyed ?? [[1000, 0]];
+    let startU = 0,
+      previousStyle;
+    for (const [end, parcel] of sections) {
+      const endU = end / 1000;
+      const sectionLength = length * (endU - startU);
+      // A large old footprint sometimes contains several attached houses on a single lot.
+      // Preserve the rhythm of documented fronts and more recent buildings.
+      const wings =
+        !blank && !inner && !shots.length && era <= 3 && sectionLength > 35
+          ? Math.max(2, Math.round(sectionLength / 19))
+          : 1;
+      for (let wing = 0; wing < wings; wing++) {
+        const u = startU + ((endU - startU) * wing) / wings,
+          v = startU + ((endU - startU) * (wing + 1)) / wings;
+        const seed = frontageSeed(parcel, owner + wing * 8192);
+        const style = blank
+          ? 24
+          : typology(era, rgb, inner, seed, previousStyle);
+        previousStyle = style;
+        const bays = Math.max(
+          1,
+          Math.round(
+            (length * (v - u)) / (spacing / 10 || 2.65 + (seed % 13) * 0.072),
+          ),
+        );
+        const floors = Math.max(
+          1,
+          Math.round(
+            (top - base) / (era >= 6 && era !== 99 ? 30 : 31 + (seed % 5)),
+          ),
+        );
+        const phase = ((seed >>> 8) % 4) + (base > 10 ? 4 : 0);
+        const tint = 0.91 + ((seed >>> 12) % 9) * 0.012;
+        const channels = rgb
+          ? [rgb >> 16, (rgb >> 8) & 255, rgb & 255]
+          : [188, 186, 181];
+        const color = channels.map((c) =>
+          Math.min(1.09, Math.max(0.69, tint + (c - 181) / 390)),
+        );
+        const start = group.ids.length * 4;
+        group.ids.push(id);
+        const left = [x1 / 10 + u * dx + nx, y1 / 10 + u * dy + ny],
+          right = [x1 / 10 + v * dx + nx, y1 / 10 + v * dy + ny];
+        group.positions.push(
+          ...left,
+          base / 10,
+          ...right,
+          base / 10,
+          ...right,
+          top / 10,
+          ...left,
+          top / 10,
+        );
+        group.uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+        for (let i = 0; i < 4; i++) {
+          group.layout.push(bays, floors, style, phase);
+          group.colors.push(...color);
+        }
+        group.indices.push(
+          start,
+          start + 1,
+          start + 2,
+          start,
+          start + 2,
+          start + 3,
+        );
+      }
+      startU = endU;
     }
-    group.indices.push(
-      start,
-      start + 1,
-      start + 2,
-      start,
-      start + 2,
-      start + 3,
-    );
   });
   return [...groups.values()].map(
     ({ positions, uv, layout, colors, indices, ids }) => {
@@ -206,6 +259,8 @@ async function roofGeometry(
   bearings,
   finishes,
   omitted,
+  pitches,
+  coatings,
 ) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("Maillage de toiture indisponible");
@@ -236,7 +291,8 @@ async function roofGeometry(
       start = end;
       continue;
     }
-    const finish = { T: 1, M: 2, V: 3 }[materials[owner]] ?? 0;
+    const finish =
+      { T: 1, M: 2, V: 3 }[materials[owner]] ?? coatings?.[owner] ?? 0;
     const [bearing, ox, oy] = bearings[owner];
     for (let i = 3 * start; i < 3 * end; i++) {
       const k = 4 * index[i];
@@ -258,7 +314,21 @@ async function roofGeometry(
     start = end;
   }
   for (const [a, b, style] of finishes ?? []) faceFinish.fill(style, a, b);
-  return roofGeometryWithCreases(vertices, uv, index, surface, faceFinish);
+  const facePitch = new Uint16Array(indices / 3);
+  let cursor = 0;
+  for (let i = 0; i < (pitches?.length ?? 0); i += 3) {
+    cursor += pitches[i];
+    facePitch.fill(pitches[i + 2], cursor, cursor + pitches[i + 1]);
+    cursor += pitches[i + 1];
+  }
+  return roofGeometryWithCreases(
+    vertices,
+    uv,
+    index,
+    surface,
+    faceFinish,
+    facePitch,
+  );
 }
 
 function roofMaterial(colors, normals, domeCenter) {
@@ -273,15 +343,16 @@ function roofMaterial(colors, normals, domeCenter) {
     shader.uniforms.roofNormals = { value: normals };
     shader.uniforms.domeCenter = { value: domeCenter };
     const varyings =
-      "varying vec3 roofPoint; varying vec4 vRoofSurface; varying vec3 roofNormal;";
+      "varying vec3 roofPoint; varying vec4 vRoofSurface; varying vec3 roofNormal; varying vec2 vPitch;";
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec4 roofSurface; " + varyings,
+        "#include <common>\nattribute vec4 roofSurface; attribute vec2 roofPitch; " +
+          varyings,
       )
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nroofPoint=position;vRoofSurface=roofSurface;roofNormal=normal;",
+        "#include <begin_vertex>\nroofPoint=position;vRoofSurface=roofSurface;roofNormal=normal;vPitch=roofPitch;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -300,28 +371,30 @@ function roofMaterial(colors, normals, domeCenter) {
         vec2 surfaceUv=vec2(0.), reliefXY=vec2(0.);
         float reflectance=.32;
         #ifdef USE_MAP
-          vec3 n=normalize(cross(dFdx(roofPoint),dFdy(roofPoint)));
-          if(n.z<0.) n=-n;
-          vec2 eave=vec2(cos(vRoofSurface.y),sin(vRoofSurface.y));
+          bool hasPitch=vPitch.y>.01;
+          float bearing=hasPitch ? vPitch.x : vRoofSurface.y;
+          vec2 eave=vec2(cos(bearing),sin(bearing));
           vec2 slope=vec2(-eave.y,eave.x);
-          // Three fixed metric projections share the same origin across a whole building.
+          // On fitted surfaces the chart follows the measured pitch and true slope length.
           // Blend their samples at hips and dormers instead of rotating UVs per triangle.
           vec2 local=roofPoint.xy-vRoofSurface.zw;
           vec2 metres=vec2(dot(local,eave),dot(local,slope));
+          if (hasPitch) metres.y=metres.y*cos(vPitch.y)+roofPoint.z*sin(vPitch.y);
           vec2 front=vec2(metres.x,roofPoint.z), side=vec2(metres.y,roofPoint.z);
           vec3 smoothN=normalize(roofNormal);
           vec3 axes=abs(vec3(smoothN.z,dot(smoothN.xy,slope),dot(smoothN.xy,eave)));
           vec3 blend=pow(axes,vec3(4.));
           blend/=max(.0001,dot(blend,vec3(1.)));
+          if(hasPitch) blend=vec3(1.,0.,0.);
           float pixel=max(length(dFdx(roofPoint)),length(dFdy(roofPoint)));
           float detail=1.-smoothstep(.085,.65,pixel);
           float finish=floor(vRoofSurface.x+.5);
           vec3 aerial=diffuseColor.rgb;
           vec3 base=textureLod(map,vMapUv,3.8).rgb;
           float y=dot(base,vec3(.2126,.7152,.0722));
-          float clay=float(finish==1. || (finish==0. && base.r-base.b>.095));
-          float slate=float(finish==11. || (finish==0. && n.z<.83 && y<.39 && clay<.5));
-          float metal=float(finish==10. || finish==13. || (finish==0. && clay+slate<.5 && max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b))<.15));
+          float clay=float(finish==1. || finish==15. || (finish==0. && base.r-base.b>.095));
+          float slate=float(finish==11. || (finish==0. && abs(smoothN.z)<.83 && y<.39 && clay<.5));
+          float metal=float(finish==14. || finish==10. || finish==13. || (finish==0. && clay+slate<.5 && max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b))<.15));
           vec2 tile=clay>.5 ? vec2(0,1) : vec2(slate,0);
           float metresPerTile=clay>.5 ? 2.45 : (slate>.5 ? 2.8 : 2.28);
           surfaceUv=metres/metresPerTile;
@@ -343,8 +416,14 @@ function roofMaterial(colors, normals, domeCenter) {
           float fitted=float(finish==10. || finish==11.);
           if(slate>.5) coating=mix(coating,vec3(.76,.85,1.)*dot(coating,vec3(.2126,.7152,.0722)),.65);
           vec3 castFree=coating*(.84+.16*clamp(y/.28,0.,1.5));
-          float photometricWeight=mix(.47,.95,fitted)*max(metal,max(slate,clay));
+          float photometricWeight=mix((finish==14. || finish==15.) ? .77 : .49,.95,fitted)*max(metal,max(slate,clay));
           diffuseColor.rgb=mix(diffuseColor.rgb,castFree,photometricWeight*closeUp);
+          if(hasPitch && finish<12. && weight>0.) {
+            // Keep photographic skylights and flashings while bringing out the slope material.
+            float feature=smoothstep(.04,.21,length(aerial-base));
+            diffuseColor.rgb=mix(diffuseColor.rgb,castFree,closeUp*(1.-feature)*.45);
+            diffuseColor.rgb=mix(diffuseColor.rgb,aerial,feature*.52);
+          }
           if(metal>.5 && finish!=12.) {
             // Rolled zinc joints run up the slope, one every 57 cm. Fade the
             // profile before it becomes narrower than a screen pixel.
@@ -353,7 +432,9 @@ function roofMaterial(colors, normals, domeCenter) {
             vec2 distanceToJoint=abs(fract(sheet+.5)-.5);
             vec2 seam=(1.-smoothstep(vec2(.012),vec2(.029)+fw,distanceToJoint))*(1.-smoothstep(vec2(.12),vec2(.46),fw));
             float joint=mix(seam.x,seam.y,blend.z);
-            diffuseColor.rgb*=1.-joint*.32*closeUp;
+            float lip=abs(fract(sheet.x+.47)-.5);
+            float highlight=(1.-smoothstep(.012,.035+fw.x,lip))*(1.-smoothstep(.12,.46,fw.x));
+            diffuseColor.rgb*=1.+(highlight*.21-joint*.32)*closeUp;
           }
           if(finish==13.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.31,.28),smoothstep(.005,.07,base.g-base.r)*.18*detail);
           reliefXY=(packedSurface.rg*2.-1.)*weight*blend.x*.36;
@@ -386,7 +467,7 @@ function roofMaterial(colors, normals, domeCenter) {
         #include <normal_fragment_maps>
         vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
         vec3 flatN=normalize(cross(sx,sy));
-        normal=normalize(mix(normal,flatN*sign(dot(flatN,normal)),.46));
+        normal=normalize(mix(normal,flatN*sign(dot(flatN,normal)),vPitch.y>.01 ? .4 : .12));
         vec3 t0=cross(sy,normal),t1=cross(normal,sx);
         vec2 ds=dFdx(surfaceUv),dt=dFdy(surfaceUv);
         vec3 tangent=t0*ds.x+t1*dt.x,bitangent=t0*ds.y+t1*dt.y;
@@ -429,6 +510,7 @@ export function districtRoofs(
   repaint,
   volumes,
   omitted,
+  courses,
 ) {
   const measured = new Set(roofs.measured),
     planar = new Set(roofs.planar);
@@ -494,6 +576,8 @@ export function districtRoofs(
           bearings,
           finishes,
           omitted,
+          courses.groups[name],
+          courses.coatings,
         )
           .then((geometry) => {
             if (disposed || request.signal.aborted) {

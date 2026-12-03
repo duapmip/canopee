@@ -753,6 +753,9 @@ dialog a {
   color: var(--ink);
   font: inherit;
 }
+.maplibregl-popup.mobility-popup {
+  z-index: 2;
+}
 .mobility-popup .maplibregl-popup-content {
   font:
     15px/1.35 "Source Sans 3",
