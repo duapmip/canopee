@@ -770,12 +770,6 @@ async function init() {
         "45",
         "Bus estimé",
       ],
-      [
-        $("metro-filter").checked && $("vehicle-filter").checked,
-        "metro",
-        "7",
-        "Rame estimée",
-      ],
     ]) {
       if (!shown) continue;
       const key = elem("span", null, "key");
@@ -816,7 +810,6 @@ async function init() {
     try {
       const u = new URLSearchParams(location.search);
       if (!u.size) {
-        u.set("exposition", "apres-midi");
         u.set("equipements", "services");
       }
       stopPlay();

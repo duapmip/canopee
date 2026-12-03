@@ -414,8 +414,17 @@ function roofMaterial(colors, normals, domeCenter) {
           // modelled in 3D. Separate their low-frequency tint from the surface grain.
           float closeUp=detail*smoothstep(.03,.24,up);
           float fitted=float(finish==10. || finish==11.);
-          if(slate>.5) coating=mix(coating,vec3(.76,.85,1.)*dot(coating,vec3(.2126,.7152,.0722)),.65);
-          vec3 castFree=coating*(.84+.16*clamp(y/.28,0.,1.5));
+          // Carry the local orthophoto hue into the high-resolution material.
+          // In deep baked shadows its chromaticity is unreliable.
+          vec3 localTint=clamp(base/max(y,.035),vec3(.62),vec3(1.55));
+          localTint=mix(vec3(1.),localTint,smoothstep(.04,.23,y)*.75);
+          vec3 patina=vec3(1.);
+          if(metal>.5) patina=vec3(.76,.94,1.14);
+          if(slate>.5) patina=vec3(.60,.78,1.04);
+          if(clay>.5) patina=vec3(1.16,.93,.76);
+          vec3 castFree=coating*localTint*patina*(.78+.22*clamp(y/.28,0.,1.5));
+          // Retain broad material colour as the fine seams fade at block scale.
+          diffuseColor.rgb*=mix(vec3(1.),patina,up*.55);
           float photometricWeight=mix((finish==14. || finish==15.) ? .77 : .49,.95,fitted)*max(metal,max(slate,clay));
           diffuseColor.rgb=mix(diffuseColor.rgb,castFree,photometricWeight*closeUp);
           if(hasPitch && finish<12. && weight>0.) {

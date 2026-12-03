@@ -22,9 +22,7 @@ export const halfHours = (bits) => {
 const palette = [
   [69, 139, 145],
   [236, 200, 113],
-  [199, 100, 35],
 ];
-const hourlyColors = [palette[0], palette[1]];
 const fmt = new Intl.NumberFormat("fr-FR");
 const empty = () => ({ type: "FeatureCollection", features: [] });
 function polygon(points) {
@@ -228,19 +226,13 @@ export function mountExposure(map, directory, onPlan, onTrial) {
   });
   function paint() {
     if (!fields || !mode) return;
-    const token = mode + (mode === "heure" ? hour : "");
+    const token = hour;
     if (token === painted) return;
     const ctx = canvas.getContext("2d"),
       image = ctx.createImageData(meta.width, meta.height);
     for (let i = 0; i < fields.length / 2; i++) {
       if (fields[2 * i] === 65535) continue;
-      let rgb;
-      if (mode === "heure")
-        rgb = hourlyColors[Number(!!(fields[2 * i] & (1 << (hour - 7))))];
-      else {
-        const n = halfHours(fields[2 * i + 1]);
-        rgb = palette[n < 4 ? 0 : n < 8 ? 1 : 2];
-      }
+      const rgb = palette[Number(!!(fields[2 * i] & (1 << (hour - 7))))];
       image.data.set(rgb, 4 * i);
       image.data[4 * i + 3] = 225;
     }
@@ -352,22 +344,17 @@ export function mountExposure(map, directory, onPlan, onTrial) {
     set(mode, hour);
   }
   function set(next, time) {
-    if (mode && !next) stop();
-    mode = next;
+    const enabled = next === "heure";
+    if (mode && !enabled) stop();
+    mode = enabled ? "heure" : "";
     hour = time;
     card.hidden = tools.hidden = !mode;
     if (!mode) {
       if (fields) map.setLayoutProperty("solarField", "visibility", "none");
       return;
     }
-    get("solar-key").textContent =
-      mode === "heure"
-        ? "Trottoirs à " + time + " h"
-        : "Soleil sur les trottoirs de 12 à 18 h";
-    const labels =
-      mode === "heure"
-        ? ["Ombre", "Soleil"]
-        : ["Moins de 2 h", "2 à 4 h", "4 h et plus"];
+    get("solar-key").textContent = "Trottoirs à " + time + " h";
+    const labels = ["Ombre", "Soleil"];
     const legend = get("solar-colors");
     if (legend.dataset.mode !== mode) {
       legend.dataset.mode = mode;

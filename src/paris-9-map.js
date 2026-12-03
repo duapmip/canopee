@@ -435,6 +435,13 @@ export async function startMap(
           " pans de murs sur " +
           new Set(streetPhotos.map((f) => f.building)).size +
           " volumes bâtis";
+      const framed = streetPhotos.filter((f) => f.openings?.length);
+      document.getElementById("facade-openings").textContent =
+        "Sur " +
+        framed.length +
+        " de ces pans, " +
+        framed.reduce((total, f) => total + f.openings.length, 0) +
+        " encadrements probables ont été repérés sur la photo et mis en relief.";
       survey = data;
       for (const view of data.examples)
         facadeMenu.add(new Option(view.name.replace(" · ", ", "), view.name));
@@ -650,15 +657,14 @@ export async function startMap(
             syncShadowLayers();
             map.moveLayer("streetNames", relief.id);
             for (const id of [
-              "metroPaths",
               "busCasing",
               "busLine",
-              "busRouteNumbers",
               "busStop",
               "busPole",
               "facilityDot",
               "facilityMark",
               "busStopNames",
+              "velibAvailability",
               "metroStopNames",
               "vehicleSymbols",
               "stopRing",

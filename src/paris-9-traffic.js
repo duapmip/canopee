@@ -84,27 +84,10 @@ export function prepareTraffic(data) {
 }
 
 export function mountTraffic(map, load) {
-  let project, data, bus, metro, enabled, timer;
+  let project, data, bus, enabled, timer;
   const empty = { type: "FeatureCollection", features: [] };
-  const source = "districtVehicles",
-    rail = "metroRoutes";
-  map.addSource(rail, { type: "geojson", data: empty });
+  const source = "districtVehicles";
   map.addSource(source, { type: "geojson", data: empty });
-  map.addLayer(
-    {
-      id: "metroPaths",
-      type: "line",
-      source: rail,
-      layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
-      paint: {
-        "line-color": ["get", "color"],
-        "line-width": ["interpolate", ["linear"], ["zoom"], 13, 2.4, 18, 4],
-        "line-opacity": 0.83,
-        "line-dasharray": [2.4, 1.35],
-      },
-    },
-    "busCasing",
-  );
   map.addLayer({
     id: "vehicleSymbols",
     type: "symbol",
@@ -133,31 +116,26 @@ export function mountTraffic(map, load) {
     if (!document.hidden && project)
       map
         .getSource(source)
-        ?.setData(enabled ? project(Date.now(), bus, metro) : empty);
+        ?.setData(enabled && bus ? project(Date.now(), bus, false) : empty);
   }
-  function display(b, m, on) {
-    if (bus === b && metro === m && enabled === on) return;
+  function display(b, on) {
+    if (bus === b && enabled === on) return;
     bus = b;
-    metro = m;
     enabled = on;
-    map.setLayoutProperty(
-      "metroPaths",
-      "visibility",
-      metro ? "visible" : "none",
-    );
     clearInterval(timer);
-    if ((bus || metro) && enabled) timer = setInterval(paint, 4000);
-    if (metro || ((bus || metro) && enabled)) {
+    if (bus && enabled) {
+      timer = setInterval(paint, 4000);
       data ??= load()
         .then((result) => {
           for (const [id, route] of Object.entries(result.routes))
-            registerTransitIcon(
-              map,
-              "vehicle-" + id,
-              route.mode,
-              route.label,
-              route.color,
-            );
+            if (route.mode === "bus")
+              registerTransitIcon(
+                map,
+                "vehicle-" + id,
+                route.mode,
+                route.label,
+                route.color,
+              );
           project = prepareTraffic(result);
           if (!Object.hasOwn(result.dates, parisDay.format(Date.now()))) {
             const label = document.getElementById("vehicle-filter");
@@ -166,7 +144,6 @@ export function mountTraffic(map, load) {
               "Positions indisponibles";
             label.checked = false;
           }
-          map.getSource(rail)?.setData(result.metro);
           paint();
         })
         .catch(() => {

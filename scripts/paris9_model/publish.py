@@ -9,6 +9,7 @@ from pathlib import Path
 from statistics import median
 import numpy as np
 from PIL import Image
+from photo_review import OCCLUDED_BANDS
 from common import ORIGIN, OUTPUT, local_xy, unpack, write_json
 
 # Curated full elevations used by the four district viewpoints. Image derivatives live in OUTPUT.
@@ -311,6 +312,12 @@ def publish(cache):
                 setback=0,
             )
         )
+    panels = [
+        f
+        for f in panels
+        if f["kind"] != "photo-band"
+        or (f["building"], *f["a"], f["photos"][0]) not in OCCLUDED_BANDS
+    ]
     credits = {id: sources[id] for f in panels for id in f["photos"]}
     write_json(
         OUTPUT / "panels.json.gz",

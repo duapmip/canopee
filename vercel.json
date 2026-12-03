@@ -23,6 +23,9 @@
   "functions": {
     "api/cadet/passages.js": {
       "includeFiles": "public/data/paris-9/horaires.json.gz"
+    },
+    "api/paris-9/velib.js": {
+      "includeFiles": "public/data/paris-9/mobilites.json.gz"
     }
   }
 }

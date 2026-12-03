@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 import cv2
 import numpy as np
+from photo_review import OCCLUDED_VIEWS, REPLACED_WALLS, REPLACEMENTS
 from common import OUTPUT, local_xy, metric, project, unpack, write_json
 from elevations import rectify
 from PIL import Image
@@ -251,6 +252,7 @@ def uncovered_bay(primary, alternate, wall_length):
 
 
 def pack(cache, data, cams, supplement=False, excluded=(), high_resolution=None):
+    excluded = OCCLUDED_VIEWS.union(excluded)
     samples = defaultdict(list)
     indices = {c[0]: k for k, c in enumerate(cams)}
     for path in sorted((cache / "portraits").glob("*.json")):
@@ -258,7 +260,7 @@ def pack(cache, data, cams, supplement=False, excluded=(), high_resolution=None)
         sample = json.loads(path.read_text())
         if isinstance(sample[0], str):
             sample[0] = indices[sample[0]]
-        if (i, cams[sample[0]][0]) in excluded:
+        if i in REPLACED_WALLS or (i, cams[sample[0]][0]) in excluded:
             continue
         confidence = alignment(cv2.imread(str(path.with_suffix(".webp"))))
         if not confidence:
@@ -405,6 +407,13 @@ def pack(cache, data, cams, supplement=False, excluded=(), high_resolution=None)
                 "setback": 0 if supplement else 0.25,
             }
         )
+    if not supplement:
+        # Keep manually registered photographs when rebuilding the automatic survey.
+        for item in REPLACEMENTS:
+            faces.append(dict(item["face"], page=len(textures)))
+            textures.append(item["texture"])
+            examples.append(item["example"])
+            sources.update(item["sources"])
     write_json(
         OUTPUT / ("fronts.json.gz" if supplement else "streetviews.json.gz"),
         {

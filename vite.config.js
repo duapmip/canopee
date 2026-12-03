@@ -1,12 +1,14 @@
 import { defineConfig } from "vite";
 import { renderPresentation } from "./scripts/presentation-figures.mjs";
 
+import velib from "./scripts/paris-9-velib.mjs";
 import { cadetDepartures } from "./scripts/cadet-departures.mjs";
 
 const pages = { "/cadet": "/cadet.html", "/paris-9": "/paris-9.html", "/dataviz": "/recit.html", "/presentation": "/presentation.html" };
 
 function servePages(server) {
   cadetDepartures(server);
+  server.middlewares.use("/api/paris-9/velib", velib);
   server.middlewares.use((req, res, next) => {
     const [pathname, query] = req.url.split("?", 2);
     const canonical = pathname.replace(/\/$/, "");

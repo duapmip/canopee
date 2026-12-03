@@ -1,3 +1,4 @@
+import { velibLayer } from "./paris-9-velib.js";
 import { registerTransitIcon } from "./paris-9-transit-icons.js";
 import { stopDepartures } from "./paris-9-board.js";
 import { mountTraffic } from "./paris-9-traffic.js";
@@ -16,7 +17,17 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
   const byNumber = (a, b) => a.localeCompare(b, "fr", { numeric: true });
   for (const f of data.stops.features) {
     const p = f.properties;
-    p.mapLabel = p.name + "\nBus " + [...p.labels].sort(byNumber).join("  ");
+    const numbers = [...new Set(p.labels)].sort(byNumber);
+    p.lineLabel =
+      numbers.slice(0, 4).join("  ") +
+      (numbers.length > 4 ? "  +" + (numbers.length - 4) : "");
+    p.mapLabel = p.name + "\nBus " + numbers.join("  ");
+  }
+  const namedStations = new Set();
+  for (const { properties: p } of data.facilities.features) {
+    if (p.kind !== "metro") continue;
+    p.primaryLabel = !namedStations.has(p.name);
+    namedStations.add(p.name);
   }
   for (const [source, collection] of Object.entries({
     busRoutes: data.routes,
@@ -56,26 +67,6 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     },
     { "line-cap": "round", "line-join": "round" },
   );
-  layer(
-    "busRouteNumbers",
-    "busRoutes",
-    "symbol",
-    {
-      "text-color": "#294054",
-      "text-halo-color": "#fff",
-      "text-halo-width": 1.8,
-    },
-    {
-      "symbol-placement": "line",
-      "symbol-spacing": 480,
-      "text-field": ["concat", "Bus ", ["get", "name"]],
-      "text-font": ["Arial"],
-      "text-size": 11,
-      "text-max-angle": 28,
-      "text-offset": [0, -0.8],
-    },
-  );
-  map.setLayerZoomRange("busRouteNumbers", 15, 24);
   layer("busStop", "busStops", "circle", {
     "circle-color": "#ffffff",
     "circle-stroke-color": "#263b4d",
@@ -167,6 +158,27 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     },
   );
 
+  layer(
+    "velibAvailability",
+    "facilities",
+    "symbol",
+    {
+      "text-color": "#244a24",
+      "text-halo-color": "#fff",
+      "text-halo-width": 2,
+    },
+    {
+      "text-field": ["coalesce", ["get", "availability"], ""],
+      "text-font": ["Arial"],
+      "text-size": 11,
+      "text-anchor": "top",
+      "text-offset": [0, 1.3],
+      "text-max-width": 17,
+      "text-line-height": 1.08,
+      "text-padding": 3,
+    },
+  );
+  map.setLayerZoomRange("velibAvailability", 15, 24);
   for (const [id, source] of [
     ["busStopNames", "busStops"],
     ["metroStopNames", "facilities"],
@@ -181,13 +193,8 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         "text-halo-width": 2,
       },
       {
-        "text-field": [
-          "step",
-          ["zoom"],
-          ["get", "name"],
-          16,
-          ["coalesce", ["get", "mapLabel"], ["get", "name"]],
-        ],
+        "text-field":
+          id === "busStopNames" ? ["get", "lineLabel"] : ["get", "name"],
         "text-font": ["Arial"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 14, 10, 18, 13],
         "text-variable-anchor":
@@ -217,17 +224,45 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
   const card = document.getElementById("station-card"),
     content = document.getElementById("station-content");
   let activeStop;
+  const bikes = velibLayer(map, data.facilities, () =>
+    map.getSource("facilities")?.setData(data.facilities),
+  );
+  popup.on("close", bikes.close);
+  const hover = new Popup({
+    closeButton: false,
+    closeOnClick: false,
+    offset: 12,
+    className: "bus-hover",
+    maxWidth: "230px",
+  });
+  const hoverLayers = ["busPole", "busStop", "busStopNames"];
+  map.on("mousemove", hoverLayers, (event) => {
+    if (
+      activeStop ||
+      popup.isOpen() ||
+      map.isMoving() ||
+      !matchMedia("(hover: hover)").matches
+    )
+      return;
+    const f = event.features[0];
+    const stop = stationMarker.get(String(f.properties.id));
+    if (stop)
+      hover
+        .setLngLat(stop.geometry.coordinates)
+        .setText(stop.properties.mapLabel)
+        .addTo(map);
+  });
+  map.on("mouseleave", hoverLayers, () => hover.remove());
+  map.on("movestart", () => hover.remove());
   const stationMarker = new Map(
     [
       ...data.stops.features,
       ...data.facilities.features.filter((f) => f.properties.kind === "metro"),
     ].map((f) => [String(f.properties.id), f]),
   );
-  let platformEntrances;
   function schedule() {
     timetable ??= loadTimetable()
       .then((table) => {
-        platformEntrances = new Map();
         const labels = new Map();
         for (const [platform, route] of table.departures) {
           if (table.routes[route]?.mode !== "metro") continue;
@@ -243,10 +278,6 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
           ].sort(byNumber);
           p.mapLabel =
             p.name + (p.labels.length ? "\nMétro " + p.labels.join("  ") : "");
-          for (const k of platforms) {
-            if (!platformEntrances.has(k)) platformEntrances.set(k, []);
-            platformEntrances.get(k).push(f);
-          }
         }
         map.getSource("facilities")?.setData(data.facilities);
         if (activeStop?.kind === "metro")
@@ -297,6 +328,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     },
   });
   function close() {
+    hover.remove();
     popup.remove();
     if (!activeStop) return;
     activeStop = undefined;
@@ -395,13 +427,18 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     }
   }
   function display(bus, equipment, metro, moving) {
-    traffic.display(bus, metro, moving);
+    traffic.display(bus, moving);
     if (lastBus === bus && lastEquipment === equipment && lastMetro === metro)
       return;
     if (lastBus !== bus) {
       const byRoute = bus && bus !== "tous";
+      map.setLayoutProperty(
+        "busStopNames",
+        "text-field",
+        byRoute ? routes.get(bus)?.name || "" : ["get", "lineLabel"],
+      );
       show(
-        ["busCasing", "busLine", "busRouteNumbers"],
+        ["busCasing", "busLine"],
         bus,
         byRoute ? ["==", ["get", "id"], bus] : null,
       );
@@ -412,7 +449,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       );
     }
     if (lastEquipment !== equipment || lastMetro !== metro) {
-      show(["metroStopNames"], metro, ["==", ["get", "kind"], "metro"]);
+      show(["metroStopNames"], metro, ["==", ["get", "primaryLabel"], true]);
       if (metro) schedule().catch(() => {});
       const kinds = [
         ...(metro ? ["metro"] : []),
@@ -424,6 +461,9 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
               ? [equipment]
               : []),
       ];
+      const showBikes = kinds.includes("velib");
+      show(["velibAvailability"], showBikes, ["==", ["get", "kind"], "velib"]);
+      bikes.display(showBikes);
       show(["facilityDot", "facilityMark"], kinds.length, [
         "in",
         ["get", "kind"],
@@ -451,7 +491,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       box.className = "vehicle-card";
       const head = document.createElement("strong"),
         sub = document.createElement("p");
-      head.textContent = (v.mode === "metro" ? "Métro " : "Bus ") + v.label;
+      head.textContent = "Bus " + v.label;
       sub.textContent = "Vers " + v.direction;
       box.append(head, sub);
       const moment = (label, value) => {
@@ -484,14 +524,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       countdown();
       const clock = setInterval(countdown, 5000);
       popup.once("close", () => clearInterval(clock));
-      const options = platformEntrances?.get(v.platform);
-      const target =
-        stationMarker.get(v.platform) ||
-        options?.toSorted(
-          (a, b) =>
-            distance(a.geometry.coordinates, vehicle.geometry.coordinates) -
-            distance(b.geometry.coordinates, vehicle.geometry.coordinates),
-        )[0];
+      const target = stationMarker.get(v.platform);
       if (target) {
         const button = document.createElement("button");
         button.textContent = "Horaires à " + target.properties.name;
@@ -516,7 +549,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
         map.project(b.geometry.coordinates).dist(point),
     );
     const [label] = map.queryRenderedFeatures(point, {
-      layers: ["busStopNames", "metroStopNames"],
+      layers: ["busStopNames", "metroStopNames", "velibAvailability"],
     });
     let title, description, position, stop;
     const hit = nearby[0] || label;
@@ -529,20 +562,14 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
     } else {
       if (markersOnly) return false;
       const hits = map.queryRenderedFeatures(point, {
-        layers: ["busLine", "metroPaths"],
+        layers: ["busLine"],
       });
       if (!hits.length) {
         popup.remove();
         return false;
       }
       title = [
-        ...new Set(
-          hits.map((f) =>
-            f.layer.id === "metroPaths"
-              ? "Métro " + f.properties.label
-              : "Bus " + routes.get(f.properties.id).name,
-          ),
-        ),
+        ...new Set(hits.map((f) => "Bus " + routes.get(f.properties.id).name)),
       ].join(", ");
       description = "Tracé Île-de-France Mobilités";
       position = map.unproject(point);
@@ -565,7 +592,7 @@ export function addMobility(map, data, loadTimetable, loadTraffic) {
       a.target = "_blank";
       box.append(a);
     }
-    popup.remove();
+    if (hit?.properties.kind === "velib") bikes.open(hit.properties, box);
     popup.setLngLat(position).setDOMContent(box).addTo(map);
     return true;
   }

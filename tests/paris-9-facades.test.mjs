@@ -317,3 +317,27 @@ test("Cadastral sections cover each wall exactly once and unknown courtyard mate
     if (p.source === "apur") assert.equal(p.surface, "vegetation");
   }
 });
+
+test("The street photograph obstructed by a signal is excluded from wall 55357", () => {
+  const d = JSON.parse(
+    gunzipSync(
+      readFileSync(
+        new URL(
+          "../public/data/paris-9/maquette/streetviews.json.gz",
+          import.meta.url,
+        ),
+      ),
+    ),
+  );
+  const corrected = d.faces.filter((f) => f.wall === 55357);
+  assert.equal(corrected.length, 1);
+  assert.equal(corrected[0].photos.length, 5);
+  assert.ok(d.examples.some((v) => v.name === "Rue Saint-Lazare"));
+  assert.ok(
+    !d.faces.some(
+      (f) =>
+        f.wall === 55357 &&
+        f.photos.includes("1de401d0-686b-4ae0-9643-42042a833089"),
+    ),
+  );
+});

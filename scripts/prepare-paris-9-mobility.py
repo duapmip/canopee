@@ -190,7 +190,7 @@ for r in data["bikes"]:
                 kind="velib",
                 id=r["stationcode"],
                 name=r["name"],
-                detail=f"{r['capacity']} places" if r["capacity"] is not None else "",
+                capacity=r["capacity"],
             )
         )
 
