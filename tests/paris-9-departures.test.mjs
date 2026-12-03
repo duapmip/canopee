@@ -71,8 +71,8 @@ test("Every displayed Cadet platform has an operating calendar and exists in the
   assert.equal(Object.keys(cadet.routes).length, 6);
 });
 
-test("A station board orders lines together and retains the timetable for a platform without a fresh prediction", async () => {
-  const { nextAtStation } = await import("../src/paris-9-board.js");
+test("Each line keeps its own departures when another has a fresh prediction", async () => {
+  const { nextByLine } = await import("../src/paris-9-board.js");
   const now = Date.parse("2026-12-01T10:00:00+01:00");
   const groups = [
     ["A", "26", "Nation", "s", [36015, 36500]],
@@ -102,16 +102,18 @@ test("A station board orders lines together and retains the timetable for a plat
       },
     ],
   ]);
-  const rows = nextAtStation(groups, { "2026-12-01": ["s"] }, reports, now);
-  assert.deepEqual(
-    rows.map((r) => [r.route, r.live]),
-    [
-      ["45", false],
-      ["43", false],
-      ["26", true],
-      ["26", false],
-    ],
-  );
+  const lines = nextByLine(groups, { "2026-12-01": ["s"] }, reports, now);
+  const visits = (id, destination) =>
+    lines
+      .get(id)
+      .get(destination)
+      .visits.map((v) => [v.when, v.live]);
+  assert.deepEqual(visits("26", "nation"), [
+    [now + 120000, true],
+    [now + 500000, false],
+  ]);
+  assert.deepEqual(visits("43", "nord"), [[now + 80000, false]]);
+  assert.deepEqual(visits("45", "asie"), [[now + 60000, false]]);
 });
 test("Estimated vehicles follow their segment, bus and metro filters and the operating day across midnight", async () => {
   const { prepareTraffic } = await import("../src/paris-9-traffic.js");
@@ -250,5 +252,91 @@ test("Chaussée d’Antin uses one station and both metro lines across its eight
   assert.deepEqual(
     new Set(groups.flatMap((g) => g.properties.accessIds)),
     new Set(entrances.map((f) => f.properties.id)),
+  );
+});
+
+test("A busy métro branch cannot crowd out a second branch or a less frequent line", async () => {
+  const { nextByLine } = await import("../src/paris-9-board.js");
+  const now = Date.parse("2026-12-01T10:00:00+01:00");
+  const groups = [
+    ["P", "7", "Villejuif - Louis Aragon", "s", [36060, 36180, 36300, 36540]],
+    ["P", "7", "Mairie d’Ivry", "s", [36120, 36420]],
+    ["Q", "9", "Pont de Sèvres", "s", [36840]],
+  ];
+  const reports = new Map([
+    [
+      "P",
+      {
+        at: now,
+        visits: [
+          {
+            route: "7",
+            destination: "Villejuif-Louis Aragon",
+            when: now + 90000,
+            live: true,
+          },
+          {
+            route: "7",
+            destination: "Villejuif-Louis Aragon",
+            when: now + 200000,
+            live: true,
+          },
+        ],
+      },
+    ],
+  ]);
+  const lines = nextByLine(groups, { "2026-12-01": ["s"] }, reports, now);
+  assert.deepEqual([...lines.get("7").keys()].sort(), [
+    "mairiedivry",
+    "villejuiflouisaragon",
+  ]);
+  assert.deepEqual(
+    lines
+      .get("7")
+      .get("mairiedivry")
+      .visits.map((v) => v.when),
+    [now + 120000, now + 420000],
+  );
+  assert.ok(
+    lines
+      .get("7")
+      .get("villejuiflouisaragon")
+      .visits.every((v) => v.live),
+  );
+  assert.equal(lines.get("9").get("pontdesevres").visits.length, 1);
+});
+
+test("A temporary terminus at a bus pole supersedes its incompatible static direction while the prediction is fresh", async () => {
+  const { nextByLine } = await import("../src/paris-9-board.js");
+  const now = Date.parse("2026-12-01T10:00:00+01:00");
+  const groups = [["P", "26", "Gare Saint-Lazare", "s", [36060, 36700]]];
+  const reports = new Map([
+    [
+      "P",
+      {
+        at: now,
+        visits: [
+          {
+            route: "26",
+            destination: "Nation - Trône",
+            when: now + 120000,
+            live: true,
+          },
+        ],
+      },
+    ],
+  ]);
+  const dates = { "2026-12-01": ["s"] };
+  assert.deepEqual(
+    [...nextByLine(groups, dates, reports, now).get("26").keys()],
+    ["nationtrone"],
+  );
+  assert.deepEqual(
+    [
+      ...nextByLine(groups, dates, reports, now + 106000)
+        .get("26")
+        .keys(),
+    ],
+    ["garesaintlazare"],
   );
 });

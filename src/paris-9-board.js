@@ -14,16 +14,58 @@ function node(tag, cls, value) {
   return el;
 }
 
-export function nextAtStation(groups, dates, reports, now, limit = 6) {
-  const rows = [],
+const destinationKey = (name) =>
+  (name || "")
+    .toLocaleLowerCase("fr")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9]/g, "");
+
+export function nextByLine(groups, dates, reports, now) {
+  const lines = new Map(),
     covered = new Map();
+  const published = new Map(),
+    changedTerminus = new Set();
+  for (const [platform, route, destination] of groups) {
+    const service = platform + "/" + route;
+    if (!published.has(service)) published.set(service, new Map());
+    published.get(service).set(destinationKey(destination), destination);
+  }
+  function add(platform, visit) {
+    if (!lines.has(visit.route)) lines.set(visit.route, new Map());
+    const directions = lines.get(visit.route),
+      key = destinationKey(visit.destination);
+    if (!directions.has(key))
+      directions.set(key, { destination: visit.destination, visits: [] });
+    const { visits } = directions.get(key);
+    if (visits.some((v) => v.platform === platform && v.when === visit.when))
+      return;
+    visits.push({ ...visit, platform });
+    visits.sort((a, b) => a.when - b.when || Number(b.live) - Number(a.live));
+    if (visits.length > 2) visits.pop();
+  }
   for (const [platform, report] of reports) {
     if (now - report.at > 105000) continue;
     for (const visit of report.visits) {
-      if (visit.when < now - 20000) continue;
-      const key = platform + "/" + visit.route;
+      if (
+        !Number.isFinite(visit.when) ||
+        visit.when < now - 20000 ||
+        visit.when >= now + day
+      )
+        continue;
+      const service = platform + "/" + visit.route;
+      const name = destinationKey(visit.destination),
+        known = published.get(service);
+      if (!known) continue;
+      const key = service + "/" + name;
       covered.set(key, Math.max(covered.get(key) || 0, visit.when));
-      rows.push(visit);
+      // A fresh prediction can announce a different terminus on a single-destination platform.
+      if (visit.live && name && known.size === 1 && !known.has(name))
+        changedTerminus.add(service);
+      add(platform, {
+        ...visit,
+        destination: known.get(name) || visit.destination,
+      });
     }
   }
   for (const delta of [-1, 0, 1]) {
@@ -32,8 +74,11 @@ export function nextAtStation(groups, dates, reports, now, limit = 6) {
       epoch = serviceEpoch(date);
     for (const [platform, route, destination, service, times] of groups) {
       if (!services.has(service)) continue;
-      const predictedUntil = covered.get(platform + "/" + route);
-
+      const predictedUntil = covered.get(
+        platform + "/" + route + "/" + destinationKey(destination),
+      );
+      if (!predictedUntil && changedTerminus.has(platform + "/" + route))
+        continue;
       let count = 0;
       for (const sec of times) {
         const when = epoch + sec * 1000;
@@ -43,14 +88,12 @@ export function nextAtStation(groups, dates, reports, now, limit = 6) {
           (predictedUntil && when <= predictedUntil + 90000)
         )
           continue;
-        rows.push({ route, destination, when, live: false });
-        if (++count === limit) break;
+        add(platform, { route, destination, when, live: false });
+        if (++count === 2) break;
       }
     }
   }
-  return rows
-    .sort((a, b) => a.when - b.when || Number(b.live) - Number(a.live))
-    .slice(0, limit);
+  return lines;
 }
 
 export function departuresForStop(data, stop) {
@@ -77,37 +120,70 @@ function lineBadge(route) {
   return el;
 }
 
-function row(visit, route, now, first) {
-  const li = node("li", first ? "next-visit" : "later-visit");
-  const dest = node(
-    "span",
-    "visit-destination",
-    visit.destination
-      ? "Vers " + visit.destination
-      : "Direction non renseignée",
+function sourceLabel(visit) {
+  return node(
+    "small",
+    visit.live ? "passage-source is-live" : "passage-source",
+    visit.live ? "Temps réel" : "Prévu",
   );
-  const info = node("div", "visit-info");
-  info.append(lineBadge(route), dest);
-  const mins = Math.max(0, Math.ceil((visit.when - now) / 60000));
-  const wait = node("time", "visit-wait", mins ? String(mins) : "Imminent");
+}
+
+function waitCell(visit, now, showSource) {
+  const cell = document.createElement("td");
+  if (!visit) {
+    cell.textContent = "—";
+    cell.setAttribute("aria-label", "Aucun autre passage annoncé");
+    return cell;
+  }
+  const minutes = Math.max(0, Math.ceil((visit.when - now) / 60000));
+  const duration =
+    minutes >= 60
+      ? Math.floor(minutes / 60) +
+        " h" +
+        (minutes % 60 ? " " + String(minutes % 60).padStart(2, "0") : "")
+      : minutes
+        ? minutes + " min"
+        : "Imminent";
+  const wait = node("time", "line-wait", duration);
   wait.dateTime = new Date(visit.when).toISOString();
-  if (mins) wait.append(node("small", "", " min"));
-  const source = node(
-    "span",
-    "visit-source" + (visit.live ? " is-live" : ""),
-    (visit.live ? "Temps réel" : "Horaire prévu") +
-      " à " +
-      clock.format(visit.when),
-  );
-  if (first)
-    li.append(
-      node("span", "visit-kicker", "Prochain passage"),
-      wait,
-      info,
-      source,
-    );
-  else li.append(info, wait, source);
-  return li;
+  const source = visit.live ? "Temps réel" : "Prévu";
+  wait.title = source + " à " + clock.format(visit.when);
+  cell.append(wait);
+  if (showSource) cell.append(sourceLabel(visit));
+  return cell;
+}
+
+function lineSection(route, directions, now) {
+  const body = document.createElement("tbody"),
+    head = body.insertRow();
+  const title = document.createElement("th");
+  title.scope = "rowgroup";
+  title.colSpan = 3;
+  title.append(lineBadge(route));
+  head.append(title);
+  if (!directions?.size) {
+    const message = body.insertRow().insertCell();
+    message.className = "no-visits";
+    message.colSpan = 3;
+    message.textContent = "Aucun passage annoncé";
+  } else {
+    for (const { destination, visits } of [...directions.values()].sort(
+      (a, b) => a.visits[0].when - b.visits[0].when,
+    )) {
+      const row = body.insertRow(),
+        label = document.createElement("th");
+      label.scope = "row";
+      label.textContent = destination || "Direction non renseignée";
+      const mixed = visits.length > 1 && visits[0].live !== visits[1].live;
+      if (!mixed) label.append(sourceLabel(visits[0]));
+      row.append(
+        label,
+        waitCell(visits[0], now, mixed),
+        waitCell(visits[1], now, mixed),
+      );
+    }
+  }
+  return body;
 }
 
 export async function stopDepartures(
@@ -120,10 +196,19 @@ export async function stopDepartures(
 ) {
   const board = node("section", "departure-board");
   const status = node("p", "board-status", "Chargement des passages…");
-  const list = node("ol", "visit-list");
-  list.setAttribute("aria-label", "Prochains passages");
+  const table = node("table", "line-board");
+  table.setAttribute("aria-label", "Prochains passages par ligne et direction");
+  const header = table.createTHead();
+  const headings = header.insertRow();
+  for (const label of ["Direction", "Prochain", "Suivant"]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = label;
+    headings.append(th);
+  }
+  table.hidden = true;
   status.setAttribute("role", "status");
-  board.append(status, list);
+  board.append(status, table);
   box.append(board);
   let data;
   try {
@@ -229,38 +314,33 @@ export async function stopDepartures(
     choices.append(button);
   }
   controls.append(choices, direction);
-  board.prepend(controls);
+  if (routes.length > 1 || new Set(groups.map((g) => g[0])).size > 1) {
+    const filters = node("details", "passage-filters");
+    filters.append(node("summary", "", "Filtrer les passages"), controls);
+    board.prepend(filters);
+  }
   setLine("");
   direction.onchange = () => paint();
   function paint() {
     if (signal.aborted) return;
     const now = Date.now();
     const matching = (route) => !selected || selected === route;
-    const visibleReports = new Map(
-      [...reports]
-        .filter(([id]) => !direction.value || direction.value === id)
-        .map(([id, r]) => [
-          id,
-          { ...r, visits: r.visits.filter((v) => matching(v.route)) },
-        ]),
+    const filteredGroups = groups.filter(
+      ([id, route]) =>
+        matching(route) && (!direction.value || direction.value === id),
     );
-    const visits = nextAtStation(
-      groups.filter(
-        ([id, route]) =>
-          matching(route) && (!direction.value || direction.value === id),
+    const lines = nextByLine(filteredGroups, data.dates, reports, now);
+    const routesAtPlatform = new Set(filteredGroups.map((row) => row[1]));
+    const visibleRoutes = routes.filter((id) => routesAtPlatform.has(id));
+    // Keep the column headings and filter controls stable during countdown refreshes.
+    table.replaceChildren(
+      header,
+      ...visibleRoutes.map((id) =>
+        lineSection(data.routes[id], lines.get(id), now),
       ),
-      data.dates,
-      visibleReports,
-      now,
     );
-    list.replaceChildren(
-      ...visits.map((v, i) => row(v, data.routes[v.route], now, !i)),
-    );
-    if (visits.length > 1)
-      list.children[1].prepend(
-        node("span", "later-heading", "Passages suivants"),
-      );
-    status.hidden = visits.length > 0;
+    table.hidden = lines.size === 0;
+    status.hidden = !table.hidden;
     status.textContent = data.dates[parisDay.format(now)]
       ? "Aucun passage annoncé"
       : "Horaires indisponibles pour cette date";

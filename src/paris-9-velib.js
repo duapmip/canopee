@@ -36,10 +36,7 @@ export function bikeReading(station, now = Date.now()) {
   return { bikes, docks, label: labels.join("\n") };
 }
 
-export function velibLayer(map, facilities, redraw) {
-  const stations = facilities.features.filter(
-    (f) => f.properties.kind === "velib",
-  );
+export function velibLayer(map, updateHover) {
   let reports = {},
     request,
     timer,
@@ -47,10 +44,7 @@ export function velibLayer(map, facilities, redraw) {
     failed = false,
     selected;
   function paint() {
-    const now = Date.now();
-    for (const { properties: p } of stations)
-      p.availability = bikeReading(reports[p.id], now)?.label || "";
-    redraw();
+    updateHover();
     if (selected) render(selected);
   }
   async function refresh() {
@@ -166,6 +160,15 @@ export function velibLayer(map, facilities, redraw) {
         enabled = on;
         sync();
       }
+    },
+    summary(id) {
+      const station = reports[id],
+        reading = bikeReading(station);
+      if (reading?.label) return reading.label;
+      if (station?.reported && !reading) return "Relevé ancien";
+      return request && !failed
+        ? "Chargement…"
+        : "Disponibilités indisponibles";
     },
     open(properties, box) {
       selected = { properties, box };

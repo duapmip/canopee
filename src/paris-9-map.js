@@ -665,7 +665,6 @@ export async function startMap(
               "facilityDot",
               "facilityMark",
               "busBadges",
-              "velibAvailability",
               "metroStationName",
               "metroStationMark",
               "metroEntrance",
