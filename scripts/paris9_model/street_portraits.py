@@ -250,7 +250,7 @@ def uncovered_bay(primary, alternate, wall_length):
         return (score, path, [k, score, a, b, z0, z1], (x0, y0, x1, y1))
 
 
-def pack(cache, data, cams, supplement=False, excluded=()):
+def pack(cache, data, cams, supplement=False, excluded=(), high_resolution=None):
     samples = defaultdict(list)
     indices = {c[0]: k for k, c in enumerate(cams)}
     for path in sorted((cache / "portraits").glob("*.json")):
@@ -297,6 +297,23 @@ def pack(cache, data, cams, supplement=False, excluded=()):
         )
 
     walls = data["walls"]
+    # Preserve sensor resolution for the largest observable surface in each 300 m cell.
+    # This includes the two street-level examples without retaining full street panoramas.
+    selected_walls = set()
+    if high_resolution:
+        cells = {}
+        for i, (_, _, sample, _) in selected:
+            f = walls[i]
+            area = (
+                np.hypot(f[3] - f[1], f[4] - f[2])
+                / 10
+                * (sample[3] - sample[2])
+                * (sample[5] - sample[4])
+            )
+            cell = (f[1] // 3000, f[2] // 3000)
+            if area > 40 and (cell not in cells or area > cells[cell][0]):
+                cells[cell] = (area, i)
+        selected_walls = {i for _, i in cells.values()} | {53901, 34512}
     # Pack nearby buildings together to bound HD texture downloads to the current view.
     for i, (_, path, (k, coverage, l, r, lo, hi), crop) in sorted(
         selected,
@@ -309,6 +326,10 @@ def pack(cache, data, cams, supplement=False, excluded=()):
         im = Image.open(path.with_suffix(".webp")).convert("RGB")
         if crop:
             im = im.crop(crop)
+        if high_resolution and i in selected_walls:
+            detailed = high_resolution(cams[k], walls[i], l, r, lo, hi, im)
+            if detailed is not None:
+                im = detailed
         w, h = im.size
         if canvas is None or x + w + 4 > size:
             if canvas is not None:
@@ -332,6 +353,8 @@ def pack(cache, data, cams, supplement=False, excluded=()):
         n = np.array([d[1], -d[0]]) / np.linalg.norm(d)
         shot = cams[k][0]
         sources[shot] = source(cams[k])
+        if supplement:
+            sources[shot]["viewer"] = "https://panoramax.xyz"
         faces.append(
             {
                 "kind": "street-photo",

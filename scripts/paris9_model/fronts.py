@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from common import metric, project, unpack
 from elevations import rectify
+from PIL import Image
 from publish import as_lonlat
 from scipy.spatial import cKDTree
 from shapely import STRtree, make_valid, union_all
@@ -135,6 +136,47 @@ def street_cameras(cache, streets):
     result = sorted(rows.values(), key=lambda c: c[0])
     path.write_text(json.dumps(result))
     return result
+
+
+def native_patch(c, wall, left, right, lo, hi, preview):
+    # Reproject the *same* exposure and surface bounds from its full sensor frame.
+    # Reject HD assets with a different orientation/crop than the published preview.
+    try:
+        with urlopen(c[-2], timeout=18) as response:
+            raw = response.read(26_000_001)
+        if len(raw) > 26_000_000:
+            return None
+        photo = cv2.imdecode(np.frombuffer(raw, "u1"), cv2.IMREAD_COLOR)
+        if photo is None:
+            return None
+        a, b = np.array(
+            [project(*as_lonlat(np.array(pt) / 10)) for pt in (wall[1:3], wall[3:5])]
+        )
+        delta = b - a
+        patch, valid = rectify(
+            c,
+            a + delta * left,
+            a + delta * right,
+            lo,
+            hi,
+            photo,
+            88,
+            size=(1344, 1080),
+            inset=False,
+        )
+        if valid.mean() < 0.985:
+            return None
+        reduced = cv2.resize(patch, preview.size, interpolation=cv2.INTER_AREA)
+        score = cv2.matchTemplate(
+            np.array(preview),
+            cv2.cvtColor(reduced, cv2.COLOR_BGR2RGB),
+            cv2.TM_CCOEFF_NORMED,
+        )[0, 0]
+        if score < 0.86:
+            return None
+        return Image.fromarray(cv2.cvtColor(patch, cv2.COLOR_BGR2RGB))
+    except (OSError, ValueError, cv2.error):
+        return None
 
 
 def build(cache):
@@ -327,9 +369,14 @@ def build(cache):
         list(pool.map(lambda item: capture(item, True), extras.items()))
     if not any(dest.glob("*.json")):
         raise RuntimeError("No usable photographs were recovered")
-    for c in cams:
-        c[12] = "https://panoramax.xyz"
-    pack(cache, walls, cams, supplement=True, excluded=OCCLUDED)
+    pack(
+        cache,
+        walls,
+        cams,
+        supplement=True,
+        excluded=OCCLUDED,
+        high_resolution=native_patch,
+    )
 
 
 if __name__ == "__main__":

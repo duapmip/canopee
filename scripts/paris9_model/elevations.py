@@ -180,12 +180,15 @@ def setup(cache):
     )
 
 
-def rectify(c, a, b, lo, hi, photo, ppm=7):
-    width = max(40, min(720, round(np.linalg.norm(b - a) * ppm)))
-    height = max(45, min(640, round((hi - lo) * ppm)))
+def rectify(c, a, b, lo, hi, photo, ppm=7, *, size=(720, 640), inset=True):
+    width = max(40, min(size[0], round(np.linalg.norm(b - a) * ppm)))
+    height = max(45, min(size[1], round((hi - lo) * ppm)))
     cxy = np.array(project(*c[1:3]))
-    dest = a + (b - a) * np.linspace(0.025, 0.975, width)[:, None] - cxy
-    z = np.linspace(hi - 0.2, lo + 0.35, height)[:, None] - 2
+    margin = 0.025 if inset else 0
+    dest = a + (b - a) * np.linspace(margin, 1 - margin, width)[:, None] - cxy
+    top = hi - (0.2 if inset else 0)
+    bottom = lo + (0.35 if inset else 0)
+    z = np.linspace(top, bottom, height)[:, None] - 2
     hd, pitch, roll = np.radians([c[3], c[5], c[6]])
     side = dest[:, 0] * np.cos(hd) - dest[:, 1] * np.sin(hd)
     ahead = dest[:, 0] * np.sin(hd) + dest[:, 1] * np.cos(hd)
