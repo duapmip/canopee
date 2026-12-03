@@ -17,6 +17,7 @@ from heights import recover
 from PIL import Image
 from provence_roof import build as provence_roof
 from roof_details import projections
+from roof_imagery import write_surface
 from roof_planes import cross_section, pitches, planar_mesh
 from scipy.spatial import Delaunay, QhullError, cKDTree
 from shapely import (
@@ -386,10 +387,7 @@ def build(cache, geometry_only=False):
             bounds = bounds_by_name[name]
         else:
             image, bounds = ortho(bbox, cache)
-            image.thumbnail((2048, 2048))
-            image.save(OUTPUT / (name + ".webp"), quality=83, method=3)
-            image.thumbnail((256, 256))
-            image.save(OUTPUT / (name + "-preview.webp"), quality=78)
+            write_surface(name, image, bounds)
         meta.append({"name": name, "bounds": bounds, "triangleEnds": triangle_ends})
         if finishes:
             meta[-1]["finishes"] = finishes

@@ -328,9 +328,10 @@ export async function startMap(
     ),
     readLayer("maquette/monuments.json.gz").catch(() => null),
     readLayer("maquette/streetviews.json.gz").catch(() => null),
+    readLayer("maquette/fronts.json.gz").catch(() => null),
   ])
-    .then(([data, monuments, streetviews]) => {
-      for (const extra of [monuments, streetviews].filter(Boolean)) {
+    .then(([data, ...surveys]) => {
+      for (const extra of surveys.filter(Boolean)) {
         const offset = data.textures.length;
         data.faces.push(
           ...extra.faces.map((f) => ({ ...f, page: f.page + offset })),
@@ -373,6 +374,34 @@ export async function startMap(
         groundTarget: [2.34164, 48.87434],
         setback: 0.25,
       });
+      for (const [id, name] of [
+        ["109", "Square Montholon"],
+        ["111", "Square d’Anvers"],
+      ]) {
+        const park = atlas.parks.find((f) => f.properties.id === id);
+        if (!park) continue;
+        const [w, s, e, n] = boundsOf(park);
+        const center = [(w + e) / 2, (s + n) / 2];
+        data.examples.push({
+          name,
+          center,
+          camera: [center[0] + 0.00026, center[1] - 0.00071],
+          eyeHeight: 88,
+          groundTarget: center,
+          setback: 0,
+        });
+      }
+      const streetPhotos = data.faces.filter(
+        (face) => face.kind === "street-photo",
+      );
+      if (streetPhotos.length)
+        document.getElementById("street-coverage").textContent =
+          new Intl.NumberFormat("fr-FR").format(
+            new Set(streetPhotos.map((f) => f.wall)).size,
+          ) +
+          " pans de murs sur " +
+          new Set(streetPhotos.map((f) => f.building)).size +
+          " volumes bâtis";
       survey = data;
       for (const view of data.examples)
         facadeMenu.add(new Option(view.name.replace(" · ", ", "), view.name));
@@ -439,6 +468,19 @@ export async function startMap(
         })),
         readLayer("maquette/ridge-lines.json.gz").catch(() => []),
         Promise.all([
+          import("./paris-9-gardens.js"),
+          readLayer("maquette/park-ground.json.gz"),
+        ])
+          .then(
+            ([mod, parks]) =>
+              (repaint) =>
+                mod.gardenMeshes(parks, directory + "maquette/", repaint),
+          )
+          .catch((error) => {
+            console.warn("Sols des jardins", error);
+            return undefined;
+          }),
+        Promise.all([
           readLayer("maquette/walls.json.gz"),
           fetch(directory + "maquette/roofs.json").then((response) => {
             if (!response.ok)
@@ -461,6 +503,7 @@ export async function startMap(
             vegetation,
             monuments,
             ridges,
+            gardens,
             district,
           ]) => {
             facadeRecord = facade.facadeRecord;
@@ -500,6 +543,8 @@ export async function startMap(
               [w - 0.004, s - 0.003, e + 0.004, n + 0.003],
               {
                 planIsFlat: true,
+                gardens,
+                aerial: photoActive,
                 furniture: (xy) =>
                   furniture.streetFurniture(
                     mobilityData?.facilities.features ?? [],
@@ -606,6 +651,7 @@ export async function startMap(
   function setPhoto(photo) {
     if (photo === photoActive) return;
     photoActive = photo;
+    relief?.setAerial(photo);
     if (photo && !photosAdded) {
       for (const [i, img] of atlas.photos.entries()) {
         const id = "photo" + i;

@@ -1,4 +1,6 @@
 import * as T from "three";
+import { roofGeometryWithCreases } from "./paris-9-roof-topology.js";
+import { MercatorCoordinate } from "maplibre-gl";
 
 const eras = {
   1: "avant 1800",
@@ -77,6 +79,12 @@ export function districtWalls(data, directory, map, omitted) {
   atlas.colorSpace = T.SRGBColorSpace;
   atlas.anisotropy = 8;
   const material = elevationMaterial(atlas);
+  const frame = MercatorCoordinate.fromLngLat([2.338, 48.877]);
+  const unit = frame.meterInMercatorCoordinateUnits();
+  const wallPoint = (x, y) =>
+    new MercatorCoordinate(frame.x + (x * unit) / 10, frame.y - (y * unit) / 10)
+      .toLngLat()
+      .toArray();
   const groups = new Map(),
     bespoke = new Set(data.authored);
   data.walls.forEach((face, id) => {
@@ -101,7 +109,10 @@ export function districtWalls(data, directory, map, omitted) {
     const nx = (0.085 * dy) / length,
       ny = (-0.085 * dx) / length;
     const style =
-      length < 1.85 || (court && base > 0) || top - base < 23
+      length < 1.85 ||
+      (base > 35 && !shots.length) ||
+      (court && base > 0) ||
+      top - base < 23
         ? 4
         : typology(era, rgb);
     const bays = Math.max(
@@ -175,6 +186,8 @@ export function districtWalls(data, directory, map, omitted) {
         return {
           kind: photos.length ? "conditioned" : "estimated",
           era: eras[data.periods[wall[0]]],
+          a: wallPoint(wall[1], wall[2]),
+          b: wallPoint(wall[3], wall[4]),
           photos,
         };
       };
@@ -212,17 +225,9 @@ async function roofGeometry(
     uv[2 * i] = (vertices[3 * i] - west) / (east - west);
     uv[2 * i + 1] = (vertices[3 * i + 1] - south) / (north - south);
   }
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute("position", new T.BufferAttribute(vertices, 3));
-  geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
-  geometry.setIndex(
-    new T.BufferAttribute(
-      new Uint32Array(buffer.slice(8 + 6 * n), 0, indices),
-      1,
-    ),
-  );
-  const surface = new Float32Array(2 * n),
-    index = geometry.index.array;
+  const index = new Uint32Array(buffer.slice(8 + 6 * n), 0, indices);
+  const surface = new Float32Array(4 * n),
+    faceFinish = new Uint8Array(indices / 3);
   const dome = xy([2.33173, 48.871978]);
   let start = 0;
   for (const [end, owner] of ranges) {
@@ -232,28 +237,28 @@ async function roofGeometry(
       continue;
     }
     const finish = { T: 1, M: 2, V: 3 }[materials[owner]] ?? 0;
+    const [bearing, ox, oy] = bearings[owner];
     for (let i = 3 * start; i < 3 * end; i++) {
-      const k = 2 * index[i];
+      const k = 4 * index[i];
       const v = 3 * index[i];
-      surface[k] =
-        owner === 8141 &&
-        Math.hypot(vertices[v] - dome[0], vertices[v + 1] - dome[1]) < 17 &&
-        vertices[v + 2] > 40
-          ? 12
-          : owner === 8145
-            ? 13
-            : finish;
-      surface[k + 1] = bearings[owner];
+      if (i % 3 === 0) {
+        faceFinish[i / 3] =
+          owner === 8141 &&
+          Math.hypot(vertices[v] - dome[0], vertices[v + 1] - dome[1]) < 17 &&
+          vertices[v + 2] > 40
+            ? 12
+            : owner === 8145
+              ? 13
+              : finish;
+      }
+      surface[k + 1] = bearing;
+      surface[k + 2] = ox;
+      surface[k + 3] = oy;
     }
     start = end;
   }
-  for (const [a, b, style] of finishes ?? []) {
-    for (let i = 3 * a; i < 3 * b; i++) surface[2 * index[i]] = style;
-  }
-  geometry.setAttribute("roofSurface", new T.BufferAttribute(surface, 2));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
-  return geometry;
+  for (const [a, b, style] of finishes ?? []) faceFinish.fill(style, a, b);
+  return roofGeometryWithCreases(vertices, uv, index, surface, faceFinish);
 }
 
 function roofMaterial(colors, normals, domeCenter) {
@@ -267,21 +272,26 @@ function roofMaterial(colors, normals, domeCenter) {
     shader.uniforms.roofColors = { value: colors };
     shader.uniforms.roofNormals = { value: normals };
     shader.uniforms.domeCenter = { value: domeCenter };
-    const varyings = "varying vec3 roofPoint; varying vec2 vRoofSurface;";
+    const varyings =
+      "varying vec3 roofPoint; varying vec4 vRoofSurface; varying vec3 roofNormal;";
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec2 roofSurface; " + varyings,
+        "#include <common>\nattribute vec4 roofSurface; " + varyings,
       )
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nroofPoint=position;vRoofSurface=roofSurface;",
+        "#include <begin_vertex>\nroofPoint=position;vRoofSurface=roofSurface;roofNormal=normal;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         "#include <common>\nuniform sampler2D roofColors; uniform sampler2D roofNormals; uniform vec2 domeCenter; " +
-          varyings,
+          varyings +
+          `
+          vec3 materialSample(sampler2D source, vec2 tile, vec2 uv) {
+            return textureGrad(source,.5*(tile+.002+fract(uv)*.996),.498*dFdx(uv),.498*dFdy(uv)).rgb;
+          }`,
       )
       .replace(
         "#include <map_fragment>",
@@ -294,13 +304,18 @@ function roofMaterial(colors, normals, domeCenter) {
           if(n.z<0.) n=-n;
           vec2 eave=vec2(cos(vRoofSurface.y),sin(vRoofSurface.y));
           vec2 slope=vec2(-eave.y,eave.x);
-          if(abs(dot(n.xy,eave))>abs(dot(n.xy,slope))) { vec2 old=eave; eave=slope;slope=-old; }
-          // Tangential distance preserves slate size even on a steep mansard.
-          vec3 uphill=normalize(vec3(slope*max(n.z,.001),-dot(n.xy,slope)));
-          vec2 metres=vec2(dot(roofPoint.xy,eave),dot(roofPoint,uphill));
-          float pixel=max(length(dFdx(metres)),length(dFdy(metres)));
-          float detail=(1.-smoothstep(.07,.55,pixel))*smoothstep(.04,.22,n.z);
-          float finish=vRoofSurface.x;
+          // Three fixed metric projections share the same origin across a whole building.
+          // Blend their samples at hips and dormers instead of rotating UVs per triangle.
+          vec2 local=roofPoint.xy-vRoofSurface.zw;
+          vec2 metres=vec2(dot(local,eave),dot(local,slope));
+          vec2 front=vec2(metres.x,roofPoint.z), side=vec2(metres.y,roofPoint.z);
+          vec3 smoothN=normalize(roofNormal);
+          vec3 axes=abs(vec3(smoothN.z,dot(smoothN.xy,slope),dot(smoothN.xy,eave)));
+          vec3 blend=pow(axes,vec3(4.));
+          blend/=max(.0001,dot(blend,vec3(1.)));
+          float pixel=max(length(dFdx(roofPoint)),length(dFdy(roofPoint)));
+          float detail=1.-smoothstep(.085,.65,pixel);
+          float finish=floor(vRoofSurface.x+.5);
           vec3 aerial=diffuseColor.rgb;
           vec3 base=textureLod(map,vMapUv,3.8).rgb;
           float y=dot(base,vec3(.2126,.7152,.0722));
@@ -308,25 +323,41 @@ function roofMaterial(colors, normals, domeCenter) {
           float slate=float(finish==11. || (finish==0. && n.z<.83 && y<.39 && clay<.5));
           float metal=float(finish==10. || finish==13. || (finish==0. && clay+slate<.5 && max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b))<.15));
           vec2 tile=clay>.5 ? vec2(0,1) : vec2(slate,0);
-          surfaceUv=metres/(clay>.5 ? 2.45 : (slate>.5 ? 2.8 : 2.28));
-          // Explicit derivatives avoid mip discontinuities at the tile boundaries.
-          vec2 uv=.5*(tile+.002+fract(surfaceUv)*.996);
-          vec2 dx=.498*dFdx(surfaceUv),dy=.498*dFdy(surfaceUv);
-          vec3 swatch=textureGrad(roofColors,uv,dx,dy).rgb;
-          vec3 packedSurface=textureGrad(roofNormals,uv,dx,dy).rgb;
+          float metresPerTile=clay>.5 ? 2.45 : (slate>.5 ? 2.8 : 2.28);
+          surfaceUv=metres/metresPerTile;
+          vec3 swatch=blend.x*materialSample(roofColors,tile,surfaceUv)
+            +blend.y*materialSample(roofColors,tile,front/metresPerTile)
+            +blend.z*materialSample(roofColors,tile,side/metresPerTile);
+          vec3 packedSurface=materialSample(roofNormals,tile,surfaceUv);
           float weight=detail*max(metal,max(slate,clay));
-          float contrast=clamp(dot(aerial-base,vec3(.2126,.7152,.0722)),-.12,.18);
-          vec3 finishColor=swatch*(.85+.48*y)+contrast*.48;
-          if(finish==10. || finish==11.) finishColor=swatch*(.93+.26*y);
-          if(finish==13.) {
-            // The broad zinc counter-slopes of the foyer and the side pavilions
-            // have local copper patina, visible in the orthophoto.
-            finishColor=mix(swatch*(.78+.49*y),vec3(.18,.31,.28),smoothstep(.005,.07,base.g-base.r)*.8);
-            weight=max(weight,.78*smoothstep(.04,.22,n.z));
+          float up=smoothstep(.15,.55,abs(smoothN.z));
+          // Retain the actual skylights, chimneys and material changes seen by IGN.
+          // A nadir photo has no information about a vertical dormer cheek.
+          float grain=dot(swatch,vec3(.2126,.7152,.0722));
+          float modulation=clamp(1.+(grain-.32)*.65,.84,1.22);
+          vec3 coating=swatch*(.85+.48*y);
+          diffuseColor.rgb=mix(mix(coating,base,.30),aerial*mix(1.,modulation,weight),up);
+          // At street scale aerial pixels contain the shadows of dormers already
+          // modelled in 3D. Separate their low-frequency tint from the surface grain.
+          float closeUp=detail*smoothstep(.03,.24,up);
+          float fitted=float(finish==10. || finish==11.);
+          if(slate>.5) coating=mix(coating,vec3(.76,.85,1.)*dot(coating,vec3(.2126,.7152,.0722)),.65);
+          vec3 castFree=coating*(.84+.16*clamp(y/.28,0.,1.5));
+          float photometricWeight=mix(.47,.95,fitted)*max(metal,max(slate,clay));
+          diffuseColor.rgb=mix(diffuseColor.rgb,castFree,photometricWeight*closeUp);
+          if(metal>.5 && finish!=12.) {
+            // Rolled zinc joints run up the slope, one every 57 cm. Fade the
+            // profile before it becomes narrower than a screen pixel.
+            vec2 sheet=metres/.57;
+            vec2 fw=max(fwidth(sheet),vec2(.004));
+            vec2 distanceToJoint=abs(fract(sheet+.5)-.5);
+            vec2 seam=(1.-smoothstep(vec2(.012),vec2(.029)+fw,distanceToJoint))*(1.-smoothstep(vec2(.12),vec2(.46),fw));
+            float joint=mix(seam.x,seam.y,blend.z);
+            diffuseColor.rgb*=1.-joint*.32*closeUp;
           }
-          diffuseColor.rgb=mix(aerial,finishColor,weight*.90);
-          reliefXY=(packedSurface.rg*2.-1.)*weight*.84;
-          reflectance=mix(.22,(1.-packedSurface.b)*(metal>.5 ? 1.15 : .55),weight);
+          if(finish==13.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.31,.28),smoothstep(.005,.07,base.g-base.r)*.18*detail);
+          reliefXY=(packedSurface.rg*2.-1.)*weight*blend.x*.36;
+          reflectance=mix(.18,(1.-packedSurface.b)*(metal>.5 ? .80 : .40),weight);
           if(finish==12.) {
             vec2 radial=roofPoint.xy-domeCenter;
             float angle=atan(radial.y,radial.x)/6.2831853;
@@ -355,7 +386,7 @@ function roofMaterial(colors, normals, domeCenter) {
         #include <normal_fragment_maps>
         vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
         vec3 flatN=normalize(cross(sx,sy));
-        normal=normalize(mix(normal,flatN*sign(dot(flatN,normal)),.24));
+        normal=normalize(mix(normal,flatN*sign(dot(flatN,normal)),.46));
         vec3 t0=cross(sy,normal),t1=cross(normal,sx);
         vec2 ds=dFdx(surfaceUv),dt=dFdy(surfaceUv);
         vec3 tangent=t0*ds.x+t1*dt.x,bitangent=t0*ds.y+t1*dt.y;
@@ -387,7 +418,7 @@ function roofBearing(feature, xy) {
     }
     previous = current;
   }
-  return angle;
+  return [angle, ...xy(ring[0])];
 }
 
 export function districtRoofs(

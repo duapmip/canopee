@@ -111,3 +111,40 @@ test("The historic vegetation cover and individual inventory remain distinct", (
   for (const m of accepted)
     assert.ok(m.rx >= m.ry && m.ry > 0 && Number.isFinite(m.angle));
 });
+
+test("3D garden surfaces stay inside each municipal garden extent in the district frame", () => {
+  const atlas = local("atlas.json.gz"),
+    ground = local("maquette/park-ground.json.gz");
+  assert.deepEqual(
+    new Set(ground.map((p) => p.park)),
+    new Set(atlas.parks.map((f) => f.properties.id)),
+  );
+  const rad = Math.PI / 180,
+    scale = 6371008.8 * Math.cos(48.877 * rad),
+    merc = (deg) => Math.asinh(Math.tan(deg * rad));
+  for (const park of ground) {
+    const feature = atlas.parks.find((f) => f.properties.id === park.park);
+    const pts = feature.geometry.coordinates.flat(
+      feature.geometry.type === "Polygon" ? 1 : 2,
+    );
+    const xs = pts.map(([lon]) => (lon - 2.338) * rad * scale),
+      ys = pts.map(([, lat]) => (merc(lat) - merc(48.877)) * scale);
+    const w = Math.min(...xs) - 0.25,
+      e = Math.max(...xs) + 0.25,
+      s = Math.min(...ys) - 0.25,
+      n = Math.max(...ys) + 0.25;
+    assert.ok(park.surfaces.length);
+    for (const [, rings] of park.surfaces)
+      for (const ring of rings) {
+        assert.ok(ring.length >= 3);
+        for (const [x, y] of ring)
+          assert.ok(x / 10 >= w && x / 10 <= e && y / 10 >= s && y / 10 <= n);
+      }
+  }
+  assert.ok(ground.find((p) => p.park === "111").paths.length > 0);
+  const montholon = new Set(
+    ground.find((p) => p.park === "109").surfaces.map(([kind]) => kind),
+  );
+  for (const kind of ["bed", "play", "pitch", "base"])
+    assert.ok(montholon.has(kind));
+});

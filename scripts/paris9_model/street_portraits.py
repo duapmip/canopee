@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 import cv2
 import numpy as np
-from common import OUTPUT, metric, project, unpack, write_json
+from common import OUTPUT, local_xy, metric, project, unpack, write_json
 from elevations import rectify
 from PIL import Image
 from publish import as_lonlat, source
@@ -222,17 +222,64 @@ def alignment(im):
     return min(1, float(aligned))
 
 
-def pack(cache, data, cams):
-    best = {}
-    for path in (cache / "portraits").glob("*.json"):
+def uncovered_bay(primary, alternate, wall_length):
+    """Keep one unobserved, architecturally legible rectangle from a second camera."""
+    _, path, sample = alternate
+    k, score, l, r, lo, hi = sample
+    _, _, left, right, bottom, top = primary[2]
+    choices = [
+        (l, min(r, left), lo, hi),
+        (max(l, right), r, lo, hi),
+        (l, r, lo, min(hi, bottom)),
+        (l, r, max(lo, top), hi),
+    ]
+    choices = [
+        c for c in choices if (c[1] - c[0]) * wall_length >= 2.8 and c[3] - c[2] >= 2.6
+    ]
+    for a, b, z0, z1 in sorted(
+        choices, key=lambda c: (c[1] - c[0]) * (c[3] - c[2]), reverse=True
+    ):
+        if (b - a) * (z1 - z0) * wall_length < 12:
+            continue
+        image = cv2.imread(str(path.with_suffix(".webp")))
+        h, w = image.shape[:2]
+        x0, x1 = round(w * (a - l) / (r - l)), round(w * (b - l) / (r - l))
+        y0, y1 = round(h * (hi - z1) / (hi - lo)), round(h * (hi - z0) / (hi - lo))
+        if not alignment(image[y0:y1, x0:x1]):
+            continue
+        return (score, path, [k, score, a, b, z0, z1], (x0, y0, x1, y1))
+
+
+def pack(cache, data, cams, supplement=False, excluded=()):
+    samples = defaultdict(list)
+    indices = {c[0]: k for k, c in enumerate(cams)}
+    for path in sorted((cache / "portraits").glob("*.json")):
         i, rank = map(int, path.stem.split("-"))
         sample = json.loads(path.read_text())
+        if isinstance(sample[0], str):
+            sample[0] = indices[sample[0]]
+        if (i, cams[sample[0]][0]) in excluded:
+            continue
         confidence = alignment(cv2.imread(str(path.with_suffix(".webp"))))
         if not confidence:
             continue
         score = sample[1] * (1 - 0.09 * rank) * confidence
-        if i not in best or score > best[i][0]:
-            best[i] = score, path, sample
+        samples[i].append((score, path, sample))
+    selected = []
+    for i, options in samples.items():
+        options.sort(key=lambda v: -v[0])
+        primary = options[0]
+        selected.append((i, (*primary, None)))
+        if supplement:
+            wall = data["walls"][i]
+            length = np.linalg.norm(np.array(wall[3:5]) - wall[1:3]) / 10
+            for other in options[1:]:
+                if other[2][0] == primary[2][0]:
+                    continue
+                patch = uncovered_bay(primary, other, length)
+                if patch:
+                    selected.append((i, patch))
+                    break
     faces = []
     textures = []
     sources = {}
@@ -251,8 +298,8 @@ def pack(cache, data, cams):
 
     walls = data["walls"]
     # Pack nearby buildings together to bound HD texture downloads to the current view.
-    for i, (_, path, (k, coverage, l, r, lo, hi)) in sorted(
-        best.items(),
+    for i, (_, path, (k, coverage, l, r, lo, hi), crop) in sorted(
+        selected,
         key=lambda item: (
             walls[item[0]][1] // 1800,
             walls[item[0]][2] // 1800,
@@ -260,6 +307,8 @@ def pack(cache, data, cams):
         ),
     ):
         im = Image.open(path.with_suffix(".webp")).convert("RGB")
+        if crop:
+            im = im.crop(crop)
         w, h = im.size
         if canvas is None or x + w + 4 > size:
             if canvas is not None:
@@ -267,7 +316,8 @@ def pack(cache, data, cams):
             row = x = 0
         if canvas is None or y + h + 4 > size:
             save()
-            textures.append(f"streetview-{len(textures):02}.webp")
+            prefix = "front" if supplement else "streetview"
+            textures.append(f"{prefix}-{len(textures):02}.webp")
             canvas = Image.new("RGB", (size, size))
             x = y = row = 0
         canvas.paste(
@@ -306,26 +356,34 @@ def pack(cache, data, cams):
         row = max(row, h + 4)
     save()
     examples = []
-    for wall, label in [(53682, "Rue Scribe"), (22241, "Rue Le Peletier")]:
+    views = (
+        [(53901, "Rue des Mathurins", 8), (34512, "Rue Condorcet", 9)]
+        if supplement
+        else [(53682, "Rue Scribe", 18), (22241, "Rue Le Peletier", 18)]
+    )
+    for wall, label, distance in views:
         face = next((f for f in faces if f["wall"] == wall), None)
         if not face:
             continue
         row = walls[wall]
         mid = (np.array(row[1:3]) + np.array(row[3:5])) / 20
+        if supplement:
+            mid = local_xy(np.array([face["a"], face["b"]])).mean(axis=0)
         normal = np.array(face["normal"])
         target = sum(face["z"]) / 2
+        lift = distance * 0.48 if supplement else 7
         examples.append(
             {
                 "name": label,
                 "center": as_lonlat(mid),
-                "camera": as_lonlat(mid + normal * 18),
-                "groundTarget": as_lonlat(mid - normal * 18 * target / 7),
-                "eyeHeight": target + 7,
-                "setback": 0.25,
+                "camera": as_lonlat(mid + normal * distance),
+                "groundTarget": as_lonlat(mid - normal * distance * target / lift),
+                "eyeHeight": target + lift,
+                "setback": 0 if supplement else 0.25,
             }
         )
     write_json(
-        OUTPUT / "streetviews.json.gz",
+        OUTPUT / ("fronts.json.gz" if supplement else "streetviews.json.gz"),
         {
             "faces": faces,
             "textures": textures,
@@ -333,7 +391,8 @@ def pack(cache, data, cams):
             "examples": examples,
         },
     )
-    add_frames()
+    if not supplement:
+        add_frames()
     print(
         "Published",
         len(faces),

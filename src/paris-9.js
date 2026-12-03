@@ -570,6 +570,22 @@ async function init() {
         ),
       );
     if (kind === "parks") {
+      const [west, south, east, north] = boundsOf(f);
+      const link = elem("a", "Voir le jardin dans Google Maps", "station-link");
+      const ll =
+        ((south + north) / 2).toFixed(7) + "," + ((west + east) / 2).toFixed(7);
+      link.href =
+        "https://www.google.com/maps/@?" +
+        new URLSearchParams({
+          api: "1",
+          map_action: "map",
+          center: ll,
+          zoom: "19",
+          basemap: "satellite",
+        });
+      link.target = "_blank";
+      link.rel = "noopener";
+      box.append(link);
       if (id === "10733") {
         const note = elem(
           "p",
@@ -756,6 +772,11 @@ async function init() {
     for (const a of document.querySelectorAll("[data-station]"))
       a.href =
         "./?" + new URLSearchParams({ station: a.dataset.station, h: hour });
+    $("transport-toggle").disabled = busFilter.disabled;
+    $("transport-toggle").setAttribute(
+      "aria-pressed",
+      String(Boolean(busFilter.value || $("metro-filter").checked)),
+    );
     map?.setMobility?.(
       busFilter.value,
       equipmentFilter.value,
@@ -774,8 +795,6 @@ async function init() {
       if (!u.size) {
         u.set("exposition", "apres-midi");
         u.set("equipements", "services");
-        u.set("bus", "0");
-        u.set("metro", "0");
       }
       stopPlay();
       camera = u.get("vue") === "relief" ? "relief" : "plan";
@@ -884,6 +903,12 @@ async function init() {
     display();
   };
   $("show-cover").onchange = () => display();
+  $("transport-toggle").onclick = () => {
+    const enable = !busFilter.value && !$("metro-filter").checked;
+    busFilter.value = enable ? "tous" : "";
+    $("metro-filter").checked = enable;
+    display();
+  };
   busFilter.onchange =
     equipmentFilter.onchange =
     $("exposure-mode").onchange =

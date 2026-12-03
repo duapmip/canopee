@@ -312,6 +312,34 @@ export function facadeRecord(face, survey) {
     }
     box.append(row);
   }
+  if (face.a && face.b) {
+    const [lon, lat] = face.a.map((v, i) => (v + face.b[i]) / 2);
+    const lonMetres = 111320 * Math.cos((lat * Math.PI) / 180);
+    const dx = (face.b[0] - face.a[0]) * lonMetres,
+      dy = (face.b[1] - face.a[1]) * 111320;
+    const length = Math.hypot(dx, dy);
+    if (length > 0) {
+      const [east, north] = face.normal ?? [dy / length, -dx / length];
+      const params = new URLSearchParams({
+        api: "1",
+        map_action: "pano",
+        viewpoint:
+          (lat + (8 * north) / 111320).toFixed(7) +
+          "," +
+          (lon + (8 * east) / lonMetres).toFixed(7),
+        heading: String(
+          Math.round(((Math.atan2(-east, -north) * 180) / Math.PI + 360) % 360),
+        ),
+        pitch: "12",
+      });
+      const link = document.createElement("a");
+      link.href = "https://www.google.com/maps/@?" + params;
+      link.textContent = "Comparer dans Street View";
+      link.target = "_blank";
+      link.rel = "noopener";
+      box.append(link);
+    }
+  }
   return box;
 }
 

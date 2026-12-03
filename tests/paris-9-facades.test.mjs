@@ -208,7 +208,11 @@ test("Rectified street and landmark photos retain wall coordinates, usable textu
   const read = (name) =>
     JSON.parse(gunzipSync(readFileSync(new URL(name, directory))));
   const walls = read("walls.json.gz").walls;
-  for (const name of ["streetviews.json.gz", "monuments.json.gz"]) {
+  for (const name of [
+    "streetviews.json.gz",
+    "fronts.json.gz",
+    "monuments.json.gz",
+  ]) {
     const data = read(name);
     assert.ok(data.examples?.length);
     for (const f of data.faces) {
@@ -237,4 +241,32 @@ test("Rectified street and landmark photos retain wall coordinates, usable textu
       readFileSync(new URL(name, directory)).toString("ascii", 8, 12),
       "WEBP",
     );
+});
+
+test("a roof ridge keeps its two normals and each triangle keeps its own covering", async () => {
+  const { roofGeometryWithCreases } = await import(
+    "../src/paris-9-roof-topology.js"
+  );
+  const vertices = [0, 0, 1, 0, 1, 1, -1, 0, 0, 1, 0, 0];
+  const indices = [0, 1, 2, 1, 0, 3];
+  for (const style of [
+    [10, 10],
+    [10, 11],
+  ]) {
+    const mesh = roofGeometryWithCreases(
+      vertices,
+      new Float32Array(8),
+      indices,
+      new Float32Array(16),
+      style,
+    );
+    const id = mesh.index.array,
+      normal = mesh.attributes.normal,
+      finish = mesh.attributes.roofSurface;
+    assert.notEqual(id[0], id[4]);
+    assert.ok(normal.getX(id[0]) * normal.getX(id[4]) < 0);
+    for (let i = 0; i < 6; i++)
+      assert.equal(finish.getX(id[i]), style[Math.floor(i / 3)]);
+    mesh.dispose();
+  }
 });

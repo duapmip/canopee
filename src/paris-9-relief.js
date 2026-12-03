@@ -114,6 +114,9 @@ export function createRelief(
     ...(forest ? [forest] : simpleTreeMeshes(models, xy, detail)),
   ];
   const decor = detail?.kerbs ? [detail.kerbs(xy)] : [];
+  const gardens = detail?.gardens?.(repaint) ?? [];
+  for (const surface of gardens) surface.visible = !detail.aerial;
+  decor.push(...gardens);
   const furniture = detail?.furniture?.(xy) ?? [];
   decor.push(...furniture);
   let equipment = detail?.equipment;
@@ -274,6 +277,10 @@ export function createRelief(
       ready = true;
     },
     setTrial,
+    setAerial(enabled) {
+      for (const surface of gardens) surface.visible = !enabled;
+      map.triggerRepaint();
+    },
     setEquipment(kind) {
       if (kind !== equipment) {
         equipment = kind;

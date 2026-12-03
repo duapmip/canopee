@@ -682,8 +682,7 @@ dialog a {
   }
 }
 .modebar #photo {
-  border-left: 1px solid var(--rule);
-  margin-left: 3px;
+  margin-left: 2px;
 }
 #time {
   position: absolute;
