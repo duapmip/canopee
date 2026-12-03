@@ -107,16 +107,25 @@ function factList(entries) {
 }
 
 async function init() {
-  const [atlas, buildings, canopy, mobility, speciesGuide, silhouettes, bins] =
-    await Promise.all([
-      readLayer("atlas.json.gz"),
-      readLayer("buildings.json.gz"),
-      readLayer("canopy-2021.json.gz"),
-      readLayer("mobilites.json.gz").catch(() => null),
-      readLayer("essences.json.gz").catch(() => ({})),
-      readLayer("arbres/silhouettes.json.gz").catch(() => ({})),
-      readLayer("corbeilles.json.gz").catch(() => null),
-    ]);
+  const [
+    atlas,
+    buildings,
+    canopy,
+    mobility,
+    speciesGuide,
+    silhouettes,
+    bins,
+    stations,
+  ] = await Promise.all([
+    readLayer("atlas.json.gz"),
+    readLayer("buildings.json.gz"),
+    readLayer("canopy-2021.json.gz"),
+    readLayer("mobilites.json.gz").catch(() => null),
+    readLayer("essences.json.gz").catch(() => ({})),
+    readLayer("arbres/silhouettes.json.gz").catch(() => ({})),
+    readLayer("corbeilles.json.gz").catch(() => null),
+    fetch("./data/stations.json").then((response) => response.json()),
+  ]);
   for (const f of atlas.parks)
     f.properties.name = parkNames[f.properties.id] ?? f.properties.name;
   const byId = {},
@@ -174,7 +183,7 @@ async function init() {
       routes.length +
       " tracés de bus coupent le contour du 9ᵉ. " +
       mobility.stops.features.length +
-      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les poteaux indiquent les arrêts selon le sens de circulation. Les silhouettes de bus et de rame portent le numéro de ligne. Les repères situent " +
+      " points d’arrêt s’y trouvent. Les tracés comprennent les variantes et les lignes de nuit. Les poteaux indiquent les arrêts selon le sens de circulation. Les silhouettes de bus portent le numéro de ligne. Les repères situent " +
       count("metro") +
       " accès de métro (M), " +
       count("fontaine") +
@@ -196,9 +205,6 @@ async function init() {
     $("mobility-method").textContent =
       "La couche locale des mobilités est indisponible.";
   }
-  const stations = await fetch("./data/stations.json").then((response) =>
-    response.json(),
-  );
   function stationLink(feature) {
     const [west, south, east, north] = boundsOf(feature),
       x = (west + east) / 2,
@@ -938,6 +944,7 @@ async function init() {
     display();
   };
   restore(true);
+  $("hour").disabled = $("play").disabled = false;
   try {
     map = await startMap(
       atlas,
